@@ -9,7 +9,7 @@
 //   * the gateway metadata user must own the order
 //   * re-settling a paid order only re-runs fulfillment
 
-import { describe, it, expect } from "vitest"
+import { describe, it, expect, vi } from "vitest"
 import {
   amountCoversOrder,
   settleNagorikPayTransaction,
@@ -320,5 +320,26 @@ describe("settleNagorikPayTransaction", () => {
       ),
     ).toBe(true)
     expect(calls.some((c) => c.fn === "update")).toBe(true)
+  })
+
+  it("returns download_ready:false and logs code+message when fulfill RPC fails", async () => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+    const { client } = makeClient({
+      orders: [{ ...ORDER, payment_status: "paid" }],
+      rpcError: { code: "23514", message: "check constraint violated" },
+    })
+
+    const outcome = await settleNagorikPayTransaction({
+      client,
+      transactionId: "txn-1",
+      gateway: gateway() as any,
+    })
+
+    expect(outcome).toEqual({ kind: "paid", order_id: "order-1", download_ready: false })
+    expect(errSpy).toHaveBeenCalledWith(
+      "[payment] fulfillment failed",
+      expect.objectContaining({ order_id: "order-1", code: "23514", message: "check constraint violated" }),
+    )
+    errSpy.mockRestore()
   })
 })

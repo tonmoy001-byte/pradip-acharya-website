@@ -83,34 +83,61 @@ export async function POST(req: Request) {
 
     if (matches.length === 0) return
 
-    const links: string[] = []
+    // Prepare new tokens in memory. Do NOT commit them to the DB until the
+    // email has actually been sent, so a failed send never invalidates the
+    // buyer's earlier (still-valid) download link.
+    const prepared: Array<{ order: any; token: string; hash: string; link: string }> = []
     for (const order of matches) {
+      // Ensure grants exist for paid orders that were never fulfilled (self-heal).
+      try {
+        const { error: fulfillError } = await service.database.rpc("fulfill_paid_order", {
+          p_order_id: order.id,
+          p_payment_reference: null,
+        })
+        if (fulfillError) {
+          console.error("[guest-resend] fulfillment failed", {
+            order_id: order.id,
+            code: (fulfillError as { code?: string }).code,
+            message: (fulfillError as { message?: string }).message,
+          })
+        }
+      } catch (err) {
+        console.error("[guest-resend] fulfillment error", {
+          order_id: order.id,
+          message: err instanceof Error ? err.message : "unknown",
+        })
+      }
+
       const token = newToken()
       const hash = sha256hex(token)
-      await service.database
-        .from("orders")
-        .update({
-          guest_email_token_hash: hash,
-          delivery_email_claimed_at: new Date().toISOString(),
-          delivery_emailed_at: null,
-        })
-        .eq("id", order.id)
-        .is("user_id", null)
-        .eq("payment_status", "paid")
-      links.push(guestExchangeUrl(order.id, token))
+      prepared.push({ order, token, hash, link: guestExchangeUrl(order.id, token) })
     }
+
+    const links = prepared.map((p) => p.link)
 
     try {
       const { sendGuestLinksEmail } = await import("@/lib/email")
       await sendGuestLinksEmail(email, links)
-      for (const order of matches) {
+      // Commit the new tokens only after a successful send.
+      for (const p of prepared) {
         await service.database
           .from("orders")
-          .update({ delivery_emailed_at: new Date().toISOString() })
-          .eq("id", order.id)
+          .update({
+            guest_email_token_hash: p.hash,
+            delivery_email_claimed_at: new Date().toISOString(),
+            delivery_emailed_at: new Date().toISOString(),
+          })
+          .eq("id", p.order.id)
+          .is("user_id", null)
+          .eq("payment_status", "paid")
       }
     } catch (err) {
-      console.error("[guest-resend] email failed")
+      console.error("[guest-resend] email failed", {
+        count: prepared.length,
+        code: (err as { code?: string })?.code,
+        responseCode: (err as { responseCode?: number })?.responseCode,
+        message: err instanceof Error ? err.message : "unknown",
+      })
     }
   }
 

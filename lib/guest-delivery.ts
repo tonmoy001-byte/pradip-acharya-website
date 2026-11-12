@@ -33,7 +33,10 @@ export async function deliverGuestOrderEmail(
 ): Promise<boolean> {
   const email =
     typeof order.contact?.email === "string" ? order.contact.email.trim() : ""
-  if (!email) return false
+  if (!email) {
+    console.warn("[guest] delivery skipped: no recipient email", { order_id: order.id })
+    return false
+  }
 
   const { newToken, sha256hex } = await import("./guest-token")
   const token = newToken()
@@ -44,7 +47,11 @@ export async function deliverGuestOrderEmail(
     { p_order_id: order.id, p_email_token_hash: hash },
   )
   if (claimError) {
-    console.error("[guest] delivery claim failed", { order_id: order.id })
+    console.error("[guest] delivery claim failed", {
+      order_id: order.id,
+      code: (claimError as { code?: string }).code,
+      message: (claimError as { message?: string }).message,
+    })
     return false
   }
   if (claimed !== true) return false
@@ -55,6 +62,7 @@ export async function deliverGuestOrderEmail(
   } catch (err) {
     console.error("[guest] site url missing for delivery", {
       order_id: order.id,
+      code: (err as { code?: string })?.code,
       message: err instanceof Error ? err.message : "unknown",
     })
     await client.database.rpc("release_guest_delivery_email", {
@@ -70,6 +78,8 @@ export async function deliverGuestOrderEmail(
   } catch (err) {
     console.error("[guest] download email failed", {
       order_id: order.id,
+      code: (err as { code?: string })?.code,
+      responseCode: (err as { responseCode?: number })?.responseCode,
       message: err instanceof Error ? err.message : "unknown",
     })
     await client.database.rpc("release_guest_delivery_email", {
@@ -84,7 +94,11 @@ export async function deliverGuestOrderEmail(
     { p_order_id: order.id, p_email_token_hash: hash },
   )
   if (markError) {
-    console.error("[guest] delivery mark failed", { order_id: order.id })
+    console.error("[guest] delivery mark failed", {
+      order_id: order.id,
+      code: (markError as { code?: string }).code,
+      message: (markError as { message?: string }).message,
+    })
   }
   return true
 }

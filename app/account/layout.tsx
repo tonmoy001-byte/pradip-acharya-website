@@ -152,7 +152,6 @@ export default function AccountLayout({ children }: { children: React.ReactNode 
         <aside className="account-sidebar">
           {menuItems.map((item) => {
             const active = isActive(item.href, item.exact)
-            const count = item.countKey ? counts[item.countKey] : 0
             return (
               <Link
                 key={item.href}
@@ -161,9 +160,7 @@ export default function AccountLayout({ children }: { children: React.ReactNode 
               >
                 {item.icon}
                 <span>{item.label}</span>
-                {item.countKey && count > 0 && (
-                  <span className="account-sidebar-badge">{count}</span>
-                )}
+                {/* count badges hidden per request */}
               </Link>
             )
           })}

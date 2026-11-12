@@ -129,7 +129,7 @@ export default function AccountDashboardPage() {
                 color: "var(--ink)",
               }}
             >
-              {totalOrders}
+              <span style={{ visibility: "hidden" }}>{totalOrders}</span>
             </p>
           </Link>
         </div>
@@ -150,7 +150,7 @@ export default function AccountDashboardPage() {
                 color: "var(--ink)",
               }}
             >
-              {downloadCount}
+              <span style={{ visibility: "hidden" }}>{downloadCount}</span>
             </p>
           </Link>
         </div>

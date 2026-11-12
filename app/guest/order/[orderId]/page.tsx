@@ -9,6 +9,7 @@ import { cookies } from "next/headers"
 import GuestRecoverForm from "@/components/GuestRecoverForm"
 import { createServiceClient } from "@/lib/insforge-service"
 import { sha256hex } from "@/lib/guest-token"
+import { deliverGuestOrderEmail } from "@/lib/guest-delivery"
 import { money } from "@/lib/format"
 import SeoNoindex from "@/components/SeoNoindex"
 
@@ -69,13 +70,65 @@ export default async function GuestOrderPage({
   const token = (await cookies()).get(`go_${orderId}`)?.value
 
   let order: GuestOrder | null = null
+  let healFailed = false
   if (token && UUID_RE.test(orderId) && TOKEN_RE.test(token)) {
     const service = createServiceClient()
-    const { data, error } = await service.database.rpc("get_guest_order", {
-      p_order_id: orderId,
-      p_token_hash: sha256hex(token),
-    })
-    if (!error && data) order = data as GuestOrder
+    const fetchOrder = async (): Promise<GuestOrder | null> => {
+      const { data, error } = await service.database.rpc("get_guest_order", {
+        p_order_id: orderId,
+        p_token_hash: sha256hex(token),
+      })
+      if (!error && data) return data as GuestOrder
+      return null
+    }
+
+    order = await fetchOrder()
+
+    // Self-heal: a paid order with a missing grant gets one fulfillment retry.
+    if (order && order.payment_status === "paid" && order.items.some((i) => !i.grant_id)) {
+      try {
+        const { error: fulfillError } = await service.database.rpc("fulfill_paid_order", {
+          p_order_id: orderId,
+          p_payment_reference: null,
+        })
+        if (fulfillError) {
+          console.error("[guest] self-heal fulfillment failed", {
+            order_id: orderId,
+            code: (fulfillError as { code?: string }).code,
+            message: (fulfillError as { message?: string }).message,
+          })
+          healFailed = true
+        } else {
+          const fresh = await fetchOrder()
+          if (fresh) order = fresh
+          // Deliver the email only once grants actually exist (lease makes this safe).
+          if (order && order.items.every((i) => i.grant_id)) {
+            try {
+              const { data: rows } = await service.database
+                .from("orders")
+                .select("contact")
+                .eq("id", orderId)
+                .limit(1)
+              const contact =
+                Array.isArray(rows) && rows.length > 0 ? (rows[0] as { contact?: unknown }).contact : null
+              await deliverGuestOrderEmail(service, { id: orderId, contact: contact as { email?: string | null } | null })
+            } catch (err) {
+              console.error("[guest] self-heal delivery failed", {
+                order_id: orderId,
+                message: err instanceof Error ? err.message : "unknown",
+              })
+            }
+          }
+        }
+      } catch (err) {
+        console.error("[guest] self-heal error", {
+          order_id: orderId,
+          message: err instanceof Error ? err.message : "unknown",
+        })
+        healFailed = true
+      }
+      if (order && order.items.some((i) => !i.grant_id)) healFailed = true
+    }
   }
 
   if (!order) {
@@ -118,6 +171,13 @@ export default async function GuestOrderPage({
       </div>
 
       {dlError && DL_ERROR_MESSAGES[dlError] && <Notice>{DL_ERROR_MESSAGES[dlError]}</Notice>}
+
+      {paid && order.items.some((i) => !i.grant_id) && healFailed && (
+        <Notice>
+          ফাইল প্রস্তুত করা যায়নি। অর্ডার আইডি ও পেমেন্টের তথ্য নিয়ে{" "}
+          <Link href="/contact">সহায়তা</Link> পাতায় যোগাযোগ করুন।
+        </Notice>
+      )}
 
       <p style={{ color: "var(--stone)", marginBottom: "var(--sp-2)" }}>
         অর্ডার আইডি:{" "}
@@ -172,6 +232,10 @@ export default async function GuestOrderPage({
                 >
                   PDF ডাউনলোড
                 </a>
+              ) : healFailed ? (
+                <span style={{ color: "var(--stone)", fontSize: "0.875rem" }}>
+                  ফাইল প্রস্তুত করা যায়নি
+                </span>
               ) : (
                 <span style={{ color: "var(--stone)", fontSize: "0.875rem" }}>
                   ফাইল প্রস্তুত হচ্ছে…

@@ -14,7 +14,6 @@ interface OrderItem {
   title_snapshot: string
   author_snapshot: string
   format_snapshot: string
-  cover_image_snapshot: string | null
   quantity: number
   unit_price_snapshot: number
   line_total: number
@@ -258,30 +257,6 @@ export default function AccountOrdersPage() {
                           key={item.id}
                           style={{ display: "flex", alignItems: "center", gap: "var(--sp-3)" }}
                         >
-                          {item.cover_image_snapshot ? (
-                            <img
-                              src={item.cover_image_snapshot}
-                              alt={item.title_snapshot}
-                              style={{
-                                width: 40,
-                                height: 56,
-                                objectFit: "cover",
-                                borderRadius: "var(--radius-sm)",
-                                flexShrink: 0,
-                              }}
-                            />
-                          ) : (
-                            <div
-                              style={{
-                                width: 40,
-                                height: 56,
-                                borderRadius: "var(--radius-sm)",
-                                background: "var(--stone)",
-                                opacity: 0.15,
-                                flexShrink: 0,
-                              }}
-                            />
-                          )}
                           <div style={{ flex: 1, minWidth: 0 }}>
                             <p
                               style={{
@@ -376,17 +351,7 @@ export default function AccountOrdersPage() {
                         এখনই পেমেন্ট করুন
                       </button>
                     )}
-                    <Link
-                      href={`/account/orders/${order.id}`}
-                      style={{
-                        fontSize: "0.875rem",
-                        color: "var(--terracotta)",
-                        fontWeight: 500,
-                        textDecoration: "none",
-                      }}
-                    >
-                      বিস্তারিত দেখুন →
-                    </Link>
+                    {/* Order detail link removed from UI; route remains available for direct access. */}
                   </div>
                 </div>
               </div>

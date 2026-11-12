@@ -123,7 +123,11 @@ async function fulfill(client: ServiceClient, order: OrderRow, transactionId: st
     p_payment_reference: transactionId,
   })
   if (error) {
-    console.error("[payment] fulfillment failed", { order_id: order.id })
+    console.error("[payment] fulfillment failed", {
+      order_id: order.id,
+      code: (error as { code?: string }).code,
+      message: (error as { message?: string }).message,
+    })
     return { kind: "paid", order_id: order.id, download_ready: false }
   }
 
