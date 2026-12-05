@@ -2,7 +2,7 @@
 // Shared password rules enforced server-side in every auth action.
 //
 // The browser forms also validate, but they can be bypassed by a direct API
-// call or a tampered client. These checks run before any InsForge request.
+// call or a tampered client. These checks run before any Supabase request.
 
 const MIN_LENGTH = 8
 

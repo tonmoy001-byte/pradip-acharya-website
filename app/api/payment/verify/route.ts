@@ -12,7 +12,7 @@
 import { NextResponse } from "next/server"
 import { cookies } from "next/headers"
 import { getOptionalUser } from "@/lib/auth-helpers"
-import { createServiceClient } from "@/lib/insforge-service"
+import { createServiceClient } from "@/lib/supabase-service"
 import { verifyNagorikPayPayment } from "@/lib/nagorikpay"
 import { settleNagorikPayTransaction } from "@/lib/payment-settlement"
 import { sha256hex } from "@/lib/guest-token"

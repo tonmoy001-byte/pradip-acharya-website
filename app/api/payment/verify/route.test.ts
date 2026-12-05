@@ -18,7 +18,7 @@ vi.mock("@/lib/auth-helpers", () => ({
   requireUser: () => getOptionalUser(),
 }))
 
-vi.mock("@/lib/insforge-service", () => ({
+vi.mock("@/lib/supabase-service", () => ({
   createServiceClient: () => serviceClient,
 }))
 

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { requireAdmin } from "@/lib/auth-helpers"
-import { createServerClient } from "@/lib/insforge-server"
+import { createServerClient } from "@/lib/supabase-server"
 import { serverError } from "@/lib/http-errors"
 
 export async function GET(req: Request, { params }: { params: Promise<{ orderId: string }> }) {

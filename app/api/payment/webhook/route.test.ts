@@ -12,7 +12,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest"
 const verifyGateway = vi.fn()
 let serviceClient: any
 
-vi.mock("@/lib/insforge-service", () => ({
+vi.mock("@/lib/supabase-service", () => ({
   createServiceClient: () => serviceClient,
 }))
 

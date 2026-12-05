@@ -8,7 +8,7 @@
 
 import { NextResponse } from "next/server"
 import { after } from "next/server"
-import { createServiceClient } from "@/lib/insforge-service"
+import { createServiceClient } from "@/lib/supabase-service"
 import { newToken, sha256hex } from "@/lib/guest-token"
 import { clientIp, isRateLimited } from "@/lib/guest-rate-limit"
 import { guestExchangeUrl } from "@/lib/guest-delivery"

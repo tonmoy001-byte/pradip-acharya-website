@@ -3,7 +3,7 @@
 // Thin wrapper around shared settlement logic with fail-closed signature check.
 
 import { NextResponse } from "next/server"
-import { createServiceClient } from "@/lib/insforge-service"
+import { createServiceClient } from "@/lib/supabase-service"
 import { verifyNagorikPayPayment } from "@/lib/nagorikpay"
 import { verifyWebhookSignature } from "@/lib/nagorikpay-webhook"
 import { settleNagorikPayTransaction } from "@/lib/payment-settlement"

@@ -28,16 +28,6 @@ export function assertSameOrigin(req: Request): void {
   const forwardedHost = req.headers.get("x-forwarded-host")
   const host = req.headers.get("host")
 
-  // TEMPORARY DEBUG LOGGING — capture the exact header values so the 403
-  // source can be identified. Remove once confirmed working.
-  console.info("[origin-check] headers", {
-    secFetchSite: fetchSite,
-    origin,
-    xForwardedHost: forwardedHost,
-    host,
-    url: req.url,
-  })
-
   if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") {
     console.error("[origin-check] DENY: sec-fetch-site", { fetchSite })
     deny()

@@ -1,6 +1,6 @@
 # প্রদীপ কুমার আচার্য্য — Bengali ebook store
 
-Next.js 16 (App Router) + React 19 + InsForge (Postgres BaaS) storefront for
+Next.js 16 (App Router) + React 19 + Supabase (Postgres, Auth, Storage) storefront for
 Bengali social novels as digital ebooks (PDF). Live site:
 `https://pradipuponnash.com`.
 
@@ -18,15 +18,16 @@ Copy `.env.example` to `.env.local` and fill in real values. Never commit
 
 - `NEXT_PUBLIC_SITE_URL` — canonical public origin (only change needed for a custom domain)
 - `APP_URL` — server-side public origin used for NagorikPay redirect/webhook URLs and guest email exchange links (production: https://pradipuponnash.com; local: http://localhost:3000). Required; app fails fast if missing or localhost in production.
-- `NEXT_PUBLIC_INSFORGE_URL`, `NEXT_PUBLIC_INSFORGE_ANON_KEY` — InsForge backend
+- `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` — Supabase project credentials
 - `NAGORIKPAY_API_KEY`, `NAGORIKPAY_BASE_URL`, `NAGORIKPAY_WEBHOOK_SECRET` — payment gateway
-- `GMAIL_USER`, `GMAIL_APP_PASSWORD` — contact-form mail (server-only)
+- `GMAIL_USER`, `GMAIL_APP_PASSWORD` — contact-form mail and guest download delivery (server-only)
+- `GUEST_RATE_LIMIT_SALT`, `CONTACT_RATE_LIMIT_SALT` — rate-limiting salts
 - `NEXT_PUBLIC_SUPPORT_EMAIL`, `NEXT_PUBLIC_WHATSAPP_NUMBER`, `NEXT_PUBLIC_GA_ID` — optional, empty until the owner provides them
 
 ## Checks
 
 ```bash
-npm test            # vitest run (needs the two NEXT_PUBLIC_INSFORGE_* vars)
+npm test            # vitest run (reads SUPABASE credentials or test defaults)
 npm run typecheck   # tsc --noEmit
 npm run build && npm start
 ```
@@ -44,7 +45,7 @@ Statuses handled:
 
 `fulfill_paid_order` (migration `012`) creates `download_grants` for each digital `order_item`; idempotent and callable by service client.
 
-Email delivery uses Gmail SMTP (`lib/email.ts`). Resend is not required by the current implementation. Configure `GMAIL_USER` and `GMAIL_APP_PASSWORD` in the runtime that actually runs the Next.js application. InsForge SMTP settings are separate and are not used by this code.
+Email delivery uses Gmail SMTP (`lib/email.ts`). Configure `GMAIL_USER` and `GMAIL_APP_PASSWORD` in the runtime that actually runs the Next.js application. Supabase Auth SMTP uses the same Gmail account for signup verification and password reset emails.
 
 Testing a signed webhook locally:
 ```bash
@@ -65,10 +66,10 @@ console.log('sha256=' + crypto.createHmac('sha256', secret).update(ts + '.' + bo
 
 Gor diagnostic: `node scripts/check-nagorikpay.mjs` (requires `NAGORIKPAY_API_KEY` and `SITE_URL`).
 
-## Deploys (owner-run)
+## Deployment
 
-Deploys go through `node scripts/deploy-direct.mjs` with an admin API key
-(`INSFORGE_API_KEY` in env) — deploying is the owner's job, never the agent's.
+Deploys are handled automatically by Vercel on git push to `master`.
+Deployment checklist and verification steps: see `docs/deployment-checklist.md`.
 SEO smoke checks: `node scripts/verify-seo.mjs`,
 `node scripts/verify-structured-data.mjs`, `node scripts/smoke-test.mjs`
 (all accept `SITE_URL` env, defaulting to the canonical host).

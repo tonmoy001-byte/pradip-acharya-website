@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { requireAdmin } from "@/lib/auth-helpers"
-import { createServerClient } from "@/lib/insforge-server"
+import { createServerClient } from "@/lib/supabase-server"
 import { invalidateSettings } from "@/lib/public-cache"
 import { serverError } from "@/lib/http-errors"
 import { assertSameOrigin } from "@/lib/origin-check"

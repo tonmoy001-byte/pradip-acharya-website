@@ -14,8 +14,8 @@ import {
   extractContactEmail,
 } from "@/lib/contact-form"
 import { assertSameOrigin } from "@/lib/origin-check"
-import { createServerClient } from "@/lib/insforge-server"
-import { createServiceClient } from "@/lib/insforge-service"
+import { createServerClient } from "@/lib/supabase-server"
+import { createServiceClient } from "@/lib/supabase-service"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -26,7 +26,10 @@ const RATE_LIMIT = 3
 const RATE_WINDOW_MS = 10 * 60 * 1000
 
 // Server-side salt so the raw client IP is never stored; only its hash is.
-const IP_SALT = process.env.CONTACT_RATE_LIMIT_SALT || process.env.INSFORGE_SERVICE_KEY || "pradipbooks-contact-salt"
+const IP_SALT =
+  process.env.CONTACT_RATE_LIMIT_SALT ||
+  process.env.SUPABASE_SERVICE_ROLE_KEY ||
+  "pradipbooks-contact-salt"
 
 function ipHash(ip: string): string {
   return createHash("sha256").update(ip + "|" + IP_SALT).digest("hex")

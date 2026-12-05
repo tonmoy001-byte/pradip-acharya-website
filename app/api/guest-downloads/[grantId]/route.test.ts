@@ -13,7 +13,7 @@ vi.mock("next/headers", () => ({
   cookies: async () => ({ get: (name: string) => cookiesGet(name) }),
 }))
 
-vi.mock("@/lib/insforge-service", () => ({
+vi.mock("@/lib/supabase-service", () => ({
   createServiceClient: () => ({
     database: { rpc: vi.fn().mockResolvedValue({ data: null, error: { message: "forbidden" } }) },
     storage: { from: () => ({ download: vi.fn() }) },

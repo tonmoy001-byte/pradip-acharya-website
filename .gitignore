@@ -39,6 +39,8 @@ temp-*
 *.sql.bak
 *backup*.sql
 /db/backups/
+# full backend exports (customers, orders, auth users)
+/backups/
 /incoming/*.csv
 !/incoming/listings-template.csv
 
@@ -55,7 +57,7 @@ next-env.d.ts
 
 .vercel
 
-# InsForge & AI agent skills
+# AI agent skills and local tooling state
 .insforge
 .agent
 .agents
@@ -71,3 +73,6 @@ next-env.d.ts
 .trae
 .windsurf
 .superpowers/
+
+# local agent config may contain keys
+opencode.json

@@ -19,7 +19,7 @@ describe("siteUrl", () => {
 
   it("uses APP_URL with priority over NEXT_PUBLIC_SITE_URL", async () => {
     process.env.APP_URL = "https://pradipuponnash.com"
-    process.env.NEXT_PUBLIC_SITE_URL = "https://cpd9mnqf.ap-southeast.insforge.app"
+    process.env.NEXT_PUBLIC_SITE_URL = "https://preview.example.com"
     const { SITE_URL } = await import("./siteUrl")
     expect(SITE_URL).toBe("https://pradipuponnash.com")
   })

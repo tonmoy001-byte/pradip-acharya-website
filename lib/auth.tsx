@@ -1,5 +1,5 @@
 // lib/auth.tsx
-// Client-side auth provider using Server Actions + InsForge SSR.
+// Client-side auth provider using Server Actions + Supabase SSR.
 // Auth mutations run as Server Actions (set cookies on our domain).
 // Session is read via /api/profile (SSR server client reads cookies).
 

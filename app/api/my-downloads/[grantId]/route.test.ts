@@ -91,7 +91,7 @@ vi.mock("@/lib/auth-helpers", () => ({
   requireUser: () => requireUser(),
 }))
 
-vi.mock("@/lib/insforge-server", () => ({
+vi.mock("@/lib/supabase-server", () => ({
   createServerClient: async () => ({
     database: {
       from: (table: string) => makeUserBuilder(table),
@@ -108,7 +108,7 @@ vi.mock("@/lib/insforge-server", () => ({
   }),
 }))
 
-vi.mock("@/lib/insforge-service", () => ({
+vi.mock("@/lib/supabase-service", () => ({
   createServiceClient: () => {
     createServiceClient()
     return {

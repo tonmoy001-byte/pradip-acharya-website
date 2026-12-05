@@ -9,7 +9,7 @@ vi.mock("@/lib/guest-rate-limit", () => ({
 }))
 
 const serviceFrom = vi.fn()
-vi.mock("@/lib/insforge-service", () => ({
+vi.mock("@/lib/supabase-service", () => ({
   createServiceClient: () => ({ database: { from: (...a: any[]) => serviceFrom(...a) } }),
 }))
 

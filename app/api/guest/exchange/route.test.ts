@@ -8,7 +8,7 @@ vi.mock("@/lib/guest-rate-limit", () => ({
   isRateLimited: (...args: any[]) => isRateLimited(...args),
 }))
 
-vi.mock("@/lib/insforge-service", () => ({
+vi.mock("@/lib/supabase-service", () => ({
   createServiceClient: () => ({
     database: { rpc: vi.fn().mockResolvedValue({ data: null, error: { message: "forbidden" } }) },
   }),

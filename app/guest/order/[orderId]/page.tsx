@@ -7,7 +7,7 @@
 import Link from "next/link"
 import { cookies } from "next/headers"
 import GuestRecoverForm from "@/components/GuestRecoverForm"
-import { createServiceClient } from "@/lib/insforge-service"
+import { createServiceClient } from "@/lib/supabase-service"
 import { sha256hex } from "@/lib/guest-token"
 import { deliverGuestOrderEmail } from "@/lib/guest-delivery"
 import { money } from "@/lib/format"

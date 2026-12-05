@@ -7,65 +7,120 @@ Safe checklist for deploying the reviewed commit. Do not include secret values.
 1. Confirm the Git working tree is clean.
 2. Run `npm run typecheck`.
 3. Run `npm test`.
-4. Run `npm run build -- --webpack`.
+4. Run `npm run build`.
 5. Run `git diff --check`.
 6. Record the exact commit SHA to be deployed.
 
+## Supabase project
+
+The database, auth and storage live in a Supabase project created from the
+Vercel Marketplace integration. Keep the generated `POSTGRES_*` connection
+string in `.env.local` / a password manager; the app itself only needs the
+three keys below.
+
+```text
+NEXT_PUBLIC_SUPABASE_URL
+NEXT_PUBLIC_SUPABASE_ANON_KEY
+SUPABASE_SERVICE_ROLE_KEY
+```
+
+Apply the schema once on an empty project, then import the InsForge export:
+
+```bash
+node --env-file=.env.local scripts/apply-supabase-schema.mjs db/supabase/001_schema.sql
+node --env-file=.env.local scripts/import-to-supabase.mjs
+node --env-file=.env.local scripts/verify-supabase.mjs
+```
+
+`verify-supabase.mjs` also needs `POSTGRES_URL_NON_POOLING` (or `POSTGRES_URL`)
+and reads the newest `backups/insforge-export-*` directory for row parity.
+
+## Supabase Auth settings (dashboard, one time)
+
+Open the Supabase dashboard for the project and set:
+
+1. **Authentication → URL Configuration**
+   - Site URL: `https://pradipuponnash.com`
+   - Redirect URLs: `https://pradipuponnash.com/**`,
+     `https://www.pradipuponnash.com/**`
+2. **Authentication → Emails → SMTP** — use the project's Gmail account (the
+   same `GMAIL_USER` / `GMAIL_APP_PASSWORD` as the app) so verification and
+   password-reset mail is not limited by the built-in sender.
+3. **Authentication → Emails → Templates** — both the *Confirm signup* and
+   *Reset password* templates must include the 6-digit token:
+
+   ```html
+   <p>আপনার কোড: <strong>{{ .Token }}</strong></p>
+   ```
+
+   The app verifies codes with `verifyOtp`; the default link-only template
+   does not work with the `/verify` and `/reset-password` forms.
+
 ## Production runtime variables
 
-Confirm these exist in the runtime that actually runs Next.js. Report only configured/missing; never print values.
+Confirm these exist in the runtime that actually runs Next.js. Report only
+configured/missing; never print values.
 
 ```text
 APP_URL
 NEXT_PUBLIC_SITE_URL
-NEXT_PUBLIC_INSFORGE_URL
-NEXT_PUBLIC_INSFORGE_ANON_KEY
-INSFORGE_SERVICE_KEY
+NEXT_PUBLIC_SUPABASE_URL
+NEXT_PUBLIC_SUPABASE_ANON_KEY
+SUPABASE_SERVICE_ROLE_KEY
 NAGORIKPAY_API_KEY
 NAGORIKPAY_BASE_URL
 NAGORIKPAY_WEBHOOK_SECRET
 GMAIL_USER
 GMAIL_APP_PASSWORD
 GUEST_RATE_LIMIT_SALT
+CONTACT_RATE_LIMIT_SALT
 ```
 
-Expected values:
+Expected public values:
 
 ```text
 APP_URL=https://pradipuponnash.com
 NEXT_PUBLIC_SITE_URL=https://pradipuponnash.com
-NEXT_PUBLIC_INSFORGE_URL=https://cpd9mnqf.ap-southeast.insforge.app
+NAGORIKPAY_BASE_URL=https://secure-pay.nagorikpay.com/api/payment
+```
+
+Check the Vercel project without printing secrets:
+
+```bash
+vercel env ls --project website
 ```
 
 ## Email provider
 
-- The current application uses Gmail SMTP.
-- Resend is not required unless the email implementation is migrated.
-- `GMAIL_USER` and `GMAIL_APP_PASSWORD` must be configured in the actual application runtime.
-- InsForge SMTP settings are separate and are not used by `lib/email.ts`.
+- The application uses Gmail SMTP via `lib/email.ts`.
+- `GMAIL_USER` and `GMAIL_APP_PASSWORD` must be configured in the actual
+  application runtime.
+- Supabase Auth has its own SMTP settings (see above); the two must use the
+  same mailbox so guests receive order links and customers receive OTP codes.
 
-## Rate-limit salt
+## Rate-limit salts
 
-Generate separately; never commit it:
+Generate separately; never commit them:
 
 ```bash
 openssl rand -hex 32
 ```
 
-Store the result as `GUEST_RATE_LIMIT_SALT`.
+Store the result as `GUEST_RATE_LIMIT_SALT` and `CONTACT_RATE_LIMIT_SALT`.
 
 ## Deploy
 
-1. Deploy the exact reviewed commit.
+1. Push the reviewed commit; Vercel builds the `website` project from `master`.
 2. Record the deployed commit SHA.
 3. Verify public routes:
    - `/`
+   - `/books`, `/novels`, `/book/chhera-pushpo`
    - `/checkout`
    - `/payment/success`
    - `/guest/recover`
    - `/api/payment/verify` returns validation error without transaction ID
    - `/api/payment/webhook` accepts only POST
-4. Verify Cloudflare `www` handling separately:
+4. Verify `www` handling separately:
    - `curl -I https://www.pradipuponnash.com/`
    - Expected: `200` or `301` to `https://pradipuponnash.com/`
 5. Perform a controlled owner/test payment only after all checks pass.
@@ -73,6 +128,6 @@ Store the result as `GUEST_RATE_LIMIT_SALT`.
 ## Do not
 
 - Do not print or commit secrets.
-- Do not apply database migrations during deployment.
+- Do not re-run `001_schema.sql` on a database that already has data.
 - Do not create a real customer order for verification.
 - Do not claim production payment works unless a controlled payment was actually performed.

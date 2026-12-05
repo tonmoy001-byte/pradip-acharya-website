@@ -48,7 +48,7 @@ Unlimited, no expiry (migration 019). `download_count` / `last_downloaded_at` ar
 
 ## Runtime configuration
 
-- Guest email uses Gmail SMTP (`lib/email.ts`), not InsForge Resend SMTP.
+- Guest email uses Gmail SMTP (`lib/email.ts`), independent of Supabase Auth's own SMTP settings.
 - `GMAIL_USER` and `GMAIL_APP_PASSWORD` must be configured in the application runtime.
 - `GUEST_RATE_LIMIT_SALT` is a private random string, not a provider credential. Generate it with `openssl rand -hex 32`.
 - `APP_URL` and `NEXT_PUBLIC_SITE_URL` must both be `https://pradipuponnash.com` in production.

@@ -1,6 +1,6 @@
 // OWNER REVIEW REQUIRED before relying on this text — legal-adjacent text,
 // written only from what the code does (checkout fields, NagorikPay redirect,
-// InsForge auth/storage, Gmail SMTP contact mail, no analytics).
+// Supabase auth/storage, Gmail SMTP contact mail, no analytics).
 
 import type { Metadata } from "next"
 import { pageMetadata, SITE_SUPPORT_EMAIL } from "@/lib/seo"
@@ -63,7 +63,7 @@ export default function PrivacyPage() {
           অর্ডার সম্পন্ন করতে আপনার তথ্য প্রয়োজনে নিচের সেবাগুলোর সাথে
           ভাগ করা হয়: পেমেন্ট গেটওয়ে (অনলাইন পেমেন্ট প্রক্রিয়াকরণ), ইমেইল
           সেবা (Gmail SMTP — যোগাযোগ ফর্মের বার্তা নির্ধারিত ঠিকানায় পাঠাতে),
-          এবং হোস্টিং ও ডেটাবেস সেবা (InsForge)। বর্তমানে এই সাইটে কোনো থার্ড-পার্টি অ্যানালিটিক্স
+          এবং হোস্টিং ও ডেটাবেস সেবা (Supabase ও Vercel)। বর্তমানে এই সাইটে কোনো থার্ড-পার্টি অ্যানালিটিক্স
           (যেমন Google Analytics) চালু নেই।
         </p>
 

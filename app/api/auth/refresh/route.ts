@@ -1,13 +1,23 @@
 // app/api/auth/refresh/route.ts
-// Token refresh endpoint for InsForge SSR auth.
-// The browser client calls this automatically when the access token expires.
+// Refreshes the Supabase session from the refresh-token cookie.
+// The @supabase/ssr browser client performs its own refresh, so this endpoint is
+// only needed for clients that call it explicitly.
 
-import { createRefreshAuthRouter } from "@insforge/sdk/ssr"
+import { NextResponse } from "next/server"
+import { createServerClient } from "@/lib/supabase-server"
 
-const INSFORGE_URL = process.env.NEXT_PUBLIC_INSFORGE_URL!
-const INSFORGE_ANON_KEY = process.env.NEXT_PUBLIC_INSFORGE_ANON_KEY!
+export const dynamic = "force-dynamic"
 
-export const { POST } = createRefreshAuthRouter({
-  baseUrl: INSFORGE_URL,
-  anonKey: INSFORGE_ANON_KEY,
-})
+export async function POST() {
+  try {
+    const client = await createServerClient()
+    const { data, error } = await client.auth.refreshSession()
+    if (error) {
+      return NextResponse.json({ error: error.message }, { status: 401 })
+    }
+    return NextResponse.json({ ok: true, user: data.user ?? null })
+  } catch (err) {
+    console.error("[auth/refresh]", err instanceof Error ? err.message : err)
+    return NextResponse.json({ error: "Refresh failed" }, { status: 500 })
+  }
+}

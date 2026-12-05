@@ -28,7 +28,13 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    env: loadPublicEnv(),
+    env: {
+      ...loadPublicEnv(),
+      // Pinned after the file so URL-shape assertions stay stable no matter
+      // what the developer's .env.local points at.
+      NEXT_PUBLIC_SUPABASE_URL: "https://test.supabase.co",
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "test-anon-key",
+    },
     include: ["lib/**/*.test.ts", "app/**/*.test.ts", "components/**/*.test.ts"],
     exclude: ["node_modules/**", ".next/**", ".kilo/**"],
   },

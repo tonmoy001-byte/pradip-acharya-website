@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest"
 import { resolveCoverImage, resolveHoverImage, resolveRows, resolveSingleRow } from "./api"
 
-const INSFORGE_URL = "https://cpd9mnqf.ap-southeast.insforge.app"
+const SUPABASE_URL = "https://test.supabase.co"
 const FALLBACK = "/images/books/placeholder.png"
 
 describe("resolveCoverImage", () => {
@@ -29,16 +29,16 @@ describe("resolveCoverImage", () => {
     )
   })
 
-  // Test 3: Normalized InsForge object keys
+  // Test 3: Normalized Supabase object keys
   it("builds storage URL for bare object key", () => {
     expect(resolveCoverImage("books/cover.png")).toBe(
-      `${INSFORGE_URL}/api/storage/buckets/book-covers/objects/books/cover.png`
+      `${SUPABASE_URL}/storage/v1/object/public/book-covers/books/cover.png`
     )
   })
 
   it("builds storage URL for object key without path separator", () => {
     expect(resolveCoverImage("cover.png")).toBe(
-      `${INSFORGE_URL}/api/storage/buckets/book-covers/objects/cover.png`
+      `${SUPABASE_URL}/storage/v1/object/public/book-covers/cover.png`
     )
   })
 
@@ -95,7 +95,7 @@ describe("resolveHoverImage", () => {
       "/images/books/chhera-pushpo-2.png"
     )
     expect(resolveHoverImage("books/cover.png")).toBe(
-      `${INSFORGE_URL}/api/storage/buckets/book-covers/objects/books/cover.png`
+      `${SUPABASE_URL}/storage/v1/object/public/book-covers/books/cover.png`
     )
   })
 })

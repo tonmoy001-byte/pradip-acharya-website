@@ -7,7 +7,7 @@ describe("paymentUrls", () => {
   beforeEach(() => {
     vi.resetModules()
     process.env.APP_URL = "https://pradipuponnash.com"
-    process.env.NEXT_PUBLIC_SITE_URL = "https://cpd9mnqf.ap-southeast.insforge.app"
+    process.env.NEXT_PUBLIC_SITE_URL = "https://preview.example.com"
   })
 
   afterEach(() => {

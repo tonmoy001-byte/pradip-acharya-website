@@ -7,7 +7,7 @@
 
 import { NextResponse } from "next/server"
 import { cookies } from "next/headers"
-import { createServiceClient } from "@/lib/insforge-service"
+import { createServiceClient } from "@/lib/supabase-service"
 import { sha256hex } from "@/lib/guest-token"
 import { clientIpFirst, isRateLimited } from "@/lib/guest-rate-limit"
 

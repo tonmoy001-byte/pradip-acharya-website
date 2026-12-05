@@ -13,13 +13,13 @@ vi.mock("@/lib/auth-helpers", () => ({
   requireUser: () => getOptionalUser(),
 }))
 
-vi.mock("@/lib/insforge-server", () => ({
+vi.mock("@/lib/supabase-server", () => ({
   createServerClient: async () => ({
     database: { rpc: (...args: any[]) => rpc(...args) },
   }),
 }))
 
-vi.mock("@/lib/insforge-service", () => ({
+vi.mock("@/lib/supabase-service", () => ({
   createServiceClient: () => ({
     database: { rpc: (...args: any[]) => serviceRpc(...args) },
   }),

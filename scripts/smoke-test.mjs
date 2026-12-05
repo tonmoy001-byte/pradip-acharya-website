@@ -37,9 +37,16 @@ const good = (m) => console.log("  ok   " + m);
   }
   {
     // The digital asset must not be fetchable without a grant.
-    const key = encodeURIComponent("ছেঁড়া পুষ্প.pdf");
-    const dl = await fetch(`https://cpd9mnqf.ap-southeast.insforge.app/api/storage/buckets/digital-books/objects/${key}`);
-    [401, 403].includes(dl.status) ? good(`private bucket -> ${dl.status} (not public)`) : bad(`private bucket -> ${dl.status}`);
+    const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL ?? "").replace(/\/+$/, "");
+    if (!supabaseUrl) {
+      console.log("  skip private bucket check (NEXT_PUBLIC_SUPABASE_URL not set)");
+    } else {
+      const key = encodeURIComponent("ছেঁড়া পুষ্প.pdf");
+      const dl = await fetch(`${supabaseUrl}/storage/v1/object/digital-books/${key}`);
+      [400, 401, 403].includes(dl.status)
+        ? good(`private bucket -> ${dl.status} (not public)`)
+        : bad(`private bucket -> ${dl.status}`);
+    }
   }
 
   console.log("== book page content ==");

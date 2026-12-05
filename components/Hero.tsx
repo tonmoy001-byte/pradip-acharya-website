@@ -19,7 +19,7 @@ interface HeroProps {
   subtitle?: string
   /** Ebook price in BDT. Hidden when undefined. */
   price?: number
-  /** Cover image URL (InsForge bucket URL or local path). */
+  /** Cover image URL (Supabase bucket URL or local path). */
   cover?: string
   /** Slug the primary CTA links to. */
   slug?: string

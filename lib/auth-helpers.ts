@@ -1,16 +1,16 @@
 // lib/auth-helpers.ts
 // Server-side authorization helpers. Used by API routes.
 //
-// SECURITY: Identity comes only from InsForge verified session
-// (auth.getCurrentUser() via SSR cookie client). Never decode JWTs
+// SECURITY: Identity comes only from the Supabase verified session
+// (auth.getCurrentUser() via the SSR cookie client). Never decode JWTs
 // locally and never trust a client-supplied user id.
 //
 // Error mapping (P1):
 //   401 — no session / invalid or expired credentials (client should log in)
 //   403 — authenticated but not authorized (forbidden, not logged out)
-//   500 — InsForge/DB/network failure (system error, never shown as logged out)
+//   500 — Supabase/DB/network failure (system error, never shown as logged out)
 
-import { createServerClient } from "./insforge-server"
+import { createServerClient } from "./supabase-server"
 
 export interface AuthUser {
   id: string
@@ -53,8 +53,8 @@ export function authFailureStatus(error: unknown): 401 | 500 {
 }
 
 /**
- * Resolve the authenticated user from the InsForge verified session only.
- * Throws 401 if there is no valid session; 500 on InsForge/network failure.
+ * Resolve the authenticated user from the Supabase verified session only.
+ * Throws 401 if there is no valid session; 500 on Supabase/network failure.
  */
 export async function requireUser(): Promise<AuthUser> {
   let client: Awaited<ReturnType<typeof createServerClient>>

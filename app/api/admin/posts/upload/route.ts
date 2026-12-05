@@ -8,7 +8,7 @@
 
 import { NextResponse } from "next/server"
 import { requireAdmin } from "@/lib/auth-helpers"
-import { createServerClient } from "@/lib/insforge-server"
+import { createServiceClient } from "@/lib/supabase-service"
 import { assertSameOrigin } from "@/lib/origin-check"
 import { serverError } from "@/lib/http-errors"
 
@@ -58,7 +58,10 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "File is not a valid image" }, { status: 400 })
     }
 
-    const client = await createServerClient()
+    // The caller was verified as an admin above. Storage writes use the
+    // service client so the bucket needs no broad authenticated INSERT policy
+    // on storage.objects.
+    const client = createServiceClient()
     const filename = `posts/${Date.now()}-${crypto.randomUUID()}.${ext}`
 
     const { error } = await client.storage.from("book-covers").upload(filename, file)

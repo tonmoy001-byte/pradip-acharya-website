@@ -12,6 +12,7 @@ export default function ResetPasswordPage() {
   const searchParams = useSearchParams()
 
   const [token, setToken] = useState("")
+  const [refreshToken, setRefreshToken] = useState("")
   const [newPassword, setNewPassword] = useState("")
   const [confirmPassword, setConfirmPassword] = useState("")
   const [error, setError] = useState("")
@@ -20,24 +21,35 @@ export default function ResetPasswordPage() {
   const [ready, setReady] = useState(false)
 
   useEffect(() => {
-    const status = searchParams.get("insforge_status")
-    const resetToken = searchParams.get("token")
-    const insforgeError = searchParams.get("insforge_error")
-    const type = searchParams.get("insforge_type")
+    // Supabase recovery links land here with either
+    //   #access_token=...&refresh_token=...&type=recovery
+    // (implicit flow) or ?token=... (legacy). The 6-digit OTP flow does not
+    // touch this page at all — it runs on /forgot-password.
+    const hash = new URLSearchParams(window.location.hash.replace(/^#/, ""))
+    const hashError = hash.get("error_description")
+    const hashToken = hash.get("access_token")
+    const hashRefreshToken = hash.get("refresh_token")
+    const hashType = hash.get("type")
 
-    if (insforgeError) {
-      setError(insforgeError)
+    const queryError = searchParams.get("error_description")
+    const legacyToken = searchParams.get("token")
+
+    if (hashError || queryError) {
+      setError(hashError || queryError || "রিসেট লিংকটি অবৈধ বা মেয়াদোত্তীর্ণ")
       return
     }
 
-    if (type === "reset_password" && status === "ready" && resetToken) {
-      setToken(resetToken)
+    if (hashToken && hashType === "recovery") {
+      setToken(hashToken)
+      setRefreshToken(hashRefreshToken || "")
       setReady(true)
-    } else if (status === "success") {
-      setMessage("পাসওয়ার্ড সফলভাবে রিসেট হয়েছে।")
-      setTimeout(() => router.push("/login"), 2000)
+    } else if (legacyToken) {
+      setToken(legacyToken)
+      setReady(true)
+    } else {
+      setError("রিসেট লিংকটি অবৈধ বা মেয়াদোত্তীর্ণ। আবার OTP পাঠান।")
     }
-  }, [searchParams, router])
+  }, [searchParams])
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -59,7 +71,7 @@ export default function ResetPasswordPage() {
 
     setSubmitting(true)
     try {
-      const result = await resetPassword(newPassword, token)
+      const result = await resetPassword(newPassword, token, refreshToken || undefined)
       if (result.error) {
         setError(result.error || "পাসওয়ার্ড রিসেট ব্যর্থ হয়েছে")
       } else {

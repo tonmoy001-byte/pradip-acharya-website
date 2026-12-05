@@ -9,7 +9,7 @@
 // creation endpoint.
 
 import { createHash } from "node:crypto"
-import { createServiceClient } from "./insforge-service"
+import { createServiceClient } from "./supabase-service"
 
 const IP_LIMIT = 10
 const IP_WINDOW_MS = 10 * 60 * 1000
@@ -31,7 +31,7 @@ const SALT = (() => {
     )
   }
 
-  return process.env.INSFORGE_SERVICE_KEY || "pradipbooks-guest-checkout-salt"
+  return process.env.SUPABASE_SERVICE_ROLE_KEY || "pradipbooks-guest-checkout-salt"
 })()
 
 function hash(value: string): string {

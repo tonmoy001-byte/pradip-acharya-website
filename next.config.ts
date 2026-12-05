@@ -1,27 +1,38 @@
 import type { NextConfig } from "next"
 
-function insforgeImagePattern() {
-  const raw = process.env.NEXT_PUBLIC_INSFORGE_URL
+function supabaseUrl(): string | undefined {
+  return process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL
+}
+
+function supabaseOrigin() {
+  const raw = supabaseUrl()
+  if (!raw) return null
+  try {
+    const u = new URL(raw)
+    return `${u.protocol}//${u.host}`
+  } catch {
+    return null
+  }
+}
+
+function supabaseImagePattern() {
+  const raw = supabaseUrl()
   if (!raw) return null
   try {
     const u = new URL(raw)
     return {
-      protocol: (u.protocol.replace(":", "") as "http" | "https"),
+      protocol: u.protocol.replace(":", "") as "http" | "https",
       hostname: u.hostname,
       port: u.port || "",
-      pathname: "/api/storage/buckets/**",
+      pathname: "/storage/v1/object/public/**",
     } as const
   } catch {
     return null
   }
 }
 
-const insforgePattern = insforgeImagePattern()
-// The InsForge origin is needed inside the CSP for storage image fetches and
-// for the authenticated API client used by server routes.
-const INSFORGE_ORIGIN = insforgePattern
-  ? `${insforgePattern.protocol}://${insforgePattern.hostname}${insforgePattern.port ? `:${insforgePattern.port}` : ""}`
-  : ""
+const SUPABASE_ORIGIN = supabaseOrigin()
+const supabasePattern = supabaseImagePattern()
 
 const csp = [
   "default-src 'self'",
@@ -29,7 +40,7 @@ const csp = [
   "object-src 'none'",
   "frame-ancestors 'none'",
   "form-action 'self'",
-  `img-src 'self' data: blob: ${INSFORGE_ORIGIN}`.trim(),
+  `img-src 'self' data: blob: ${SUPABASE_ORIGIN ?? ""}`.trim(),
   "media-src 'self'",
   "font-src 'self' data: https://fonts.gstatic.com",
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
@@ -37,7 +48,7 @@ const csp = [
   // time. 'unsafe-inline' is required by Next.js until nonce support is added;
   // tighten to 'self' + a nonce later.
   "script-src 'self' 'unsafe-inline'",
-  `connect-src 'self' ${INSFORGE_ORIGIN}`.trim(),
+  `connect-src 'self' ${SUPABASE_ORIGIN ?? ""}`.trim(),
   "worker-src 'self' blob:",
 ].join("; ")
 
@@ -52,7 +63,7 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   images: {
-    remotePatterns: insforgePattern ? [insforgePattern] : [],
+    remotePatterns: supabasePattern ? [supabasePattern] : [],
   },
   async redirects() {
     return [

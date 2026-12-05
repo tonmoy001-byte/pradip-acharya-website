@@ -4,7 +4,7 @@
 
 import { NextResponse } from "next/server"
 import { requireUser } from "@/lib/auth-helpers"
-import { createServerClient } from "@/lib/insforge-server"
+import { createServerClient } from "@/lib/supabase-server"
 import { serverError } from "@/lib/http-errors"
 import { assertSameOrigin } from "@/lib/origin-check"
 
@@ -40,8 +40,9 @@ export async function GET(req: Request) {
       isAdmin = adminResult.data === true
     }
 
-    // Merge: profile data + auth user info as fallback
-    // InsForge RPC returns rows as indexed keys (e.g. "0") plus flat fields
+    // Merge: profile data + auth user info as fallback.
+    // A set-returning RPC comes back as an array under Supabase; older shapes
+    // returned the row directly, so accept both.
     const profileData = data || {}
     const row = profileData["0"] || profileData
     const result = {

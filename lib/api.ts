@@ -1,9 +1,9 @@
 // lib/api.ts
-// Fetches books from InsForge database.
+// Fetches books from the Supabase database.
 // Books added in the dashboard appear on the site automatically.
-// Uses basic client (no auth cookies) since book data is public.
+// Uses an anon-key client (no auth cookies) since book data is public.
 
-import { createClient } from "@insforge/sdk"
+import { createClient, type SupabaseClient } from "@supabase/supabase-js"
 import {
   BOOK_CATEGORY,
   BOOK_CATEGORY_LABEL,
@@ -13,16 +13,27 @@ import {
   type BookFormat,
 } from "./data"
 
-const INSFORGE_URL = process.env.NEXT_PUBLIC_INSFORGE_URL!
-const INSFORGE_ANON_KEY = process.env.NEXT_PUBLIC_INSFORGE_ANON_KEY!
+const SUPABASE_URL = (
+  process.env.NEXT_PUBLIC_SUPABASE_URL ??
+  process.env.SUPABASE_URL ??
+  ""
+).replace(/\/+$/, "")
+const SUPABASE_ANON_KEY =
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ??
+  process.env.SUPABASE_ANON_KEY ??
+  ""
 
 const FALLBACK_IMAGE = "/images/books/placeholder.png"
 
-function getClient() {
-  return createClient({
-    baseUrl: INSFORGE_URL,
-    anonKey: INSFORGE_ANON_KEY,
-  } as any)
+let cachedClient: SupabaseClient | null = null
+
+function getClient(): SupabaseClient {
+  if (!cachedClient) {
+    cachedClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    })
+  }
+  return cachedClient
 }
 
 /**
@@ -31,7 +42,7 @@ function getClient() {
  * Handles all input forms:
  *   1. Complete https:// URL → return unchanged
  *   2. Local /images/... path → return unchanged
- *   3. InsForge object key (e.g. "books/cover.png") → build public bucket URL
+ *   3. Supabase object key (e.g. "books/cover.png") → build public bucket URL
  *   4. Legacy leading-slash value (e.g. "/images/books/cover.png") → treat as local path
  *   5. Empty or invalid → use fallback
  */
@@ -51,9 +62,9 @@ export function resolveCoverImage(value: string | null | undefined): string {
     return trimmed
   }
 
-  // 3. InsForge storage object key (no leading slash, no protocol) — build URL
+  // 3. Supabase storage object key (no leading slash, no protocol) — build URL
   //    Only for the book-covers bucket (public)
-  return `${INSFORGE_URL}/api/storage/buckets/book-covers/objects/${trimmed}`
+  return `${SUPABASE_URL}/storage/v1/object/public/book-covers/${trimmed}`
 }
 
 /**
@@ -156,9 +167,7 @@ export function resolveRows<T>(
 export async function getBooks(params: GetBooksParams = {}): Promise<Book[]> {
   const client = getClient()
 
-  let query = client.database
-    .from("books")
-    .select("*, book_formats(*)")
+  let query = client.from("books").select("*, book_formats(*)")
 
   if (params.category) {
     query = query.eq("category", params.category)
@@ -210,7 +219,7 @@ export function resolveSingleRow<T>(
 export async function getBookById(id: string): Promise<Book | null> {
   const client = getClient()
 
-  const { data, error } = await client.database
+  const { data, error } = await client
     .from("books")
     .select("*, book_formats(*)")
     .eq("id", id)
@@ -225,7 +234,7 @@ export async function getBookById(id: string): Promise<Book | null> {
 export async function getFeatured(): Promise<Book[]> {
   const client = getClient()
 
-  const result = await client.database
+  const result = await client
     .from("books")
     .select("*, book_formats(*)")
     .eq("featured", true)
@@ -237,7 +246,7 @@ export async function getFeatured(): Promise<Book[]> {
 export async function getNewReleases(): Promise<Book[]> {
   const client = getClient()
 
-  const result = await client.database
+  const result = await client
     .from("books")
     .select("*, book_formats(*)")
     .eq("is_new", true)
@@ -249,7 +258,7 @@ export async function getNewReleases(): Promise<Book[]> {
 export async function getTrending(): Promise<Book[]> {
   const client = getClient()
 
-  const result = await client.database
+  const result = await client
     .from("books")
     .select("*, book_formats(*)")
     .eq("trending", true)
@@ -283,12 +292,12 @@ function unwrapJsonString(value: any): any {
 
 export async function getSiteSettings(): Promise<SiteSettings> {
   try {
-    const res = await fetch(`${INSFORGE_URL}/api/database/rpc/get_site_settings`, {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/get_site_settings`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        apikey: INSFORGE_ANON_KEY,
-        Authorization: `Bearer ${INSFORGE_ANON_KEY}`,
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
       },
       body: "{}",
     })
@@ -321,8 +330,8 @@ export interface Post {
 
 export async function getPublishedPosts(): Promise<Post[]> {
   try {
-    const res = await fetch(`${INSFORGE_URL}/api/database/records/posts?status=eq.published&order=published_at.desc`, {
-      headers: { apikey: INSFORGE_ANON_KEY, Authorization: `Bearer ${INSFORGE_ANON_KEY}` },
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/posts?status=eq.published&order=published_at.desc`, {
+      headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}` },
     })
     if (!res.ok) return []
     return (await res.json()) as Post[]
@@ -334,8 +343,8 @@ export async function getPublishedPosts(): Promise<Post[]> {
 export async function getPostBySlug(slug: string): Promise<Post | null> {
   try {
     const res = await fetch(
-      `${INSFORGE_URL}/api/database/records/posts?slug=eq.${encodeURIComponent(slug)}&status=eq.published&select=*`,
-      { headers: { apikey: INSFORGE_ANON_KEY, Authorization: `Bearer ${INSFORGE_ANON_KEY}` } },
+      `${SUPABASE_URL}/rest/v1/posts?slug=eq.${encodeURIComponent(slug)}&status=eq.published&select=*`,
+      { headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${SUPABASE_ANON_KEY}` } },
     )
     if (!res.ok) return null
     const posts = (await res.json()) as Post[]

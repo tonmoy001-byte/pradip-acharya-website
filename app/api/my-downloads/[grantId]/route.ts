@@ -22,8 +22,8 @@
 
 import { NextResponse } from "next/server"
 import { requireUser } from "@/lib/auth-helpers"
-import { createServerClient } from "@/lib/insforge-server"
-import { createServiceClient } from "@/lib/insforge-service"
+import { createServerClient } from "@/lib/supabase-server"
+import { createServiceClient } from "@/lib/supabase-service"
 import { EBOOK_DELIVERY_TYPE } from "@/lib/data"
 import { serverError } from "@/lib/http-errors"
 

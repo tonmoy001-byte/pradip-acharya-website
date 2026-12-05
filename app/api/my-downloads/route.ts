@@ -4,8 +4,8 @@
 
 import { NextResponse } from "next/server"
 import { requireUser } from "@/lib/auth-helpers"
-import { createServerClient } from "@/lib/insforge-server"
-import { createServiceClient } from "@/lib/insforge-service"
+import { createServerClient } from "@/lib/supabase-server"
+import { createServiceClient } from "@/lib/supabase-service"
 import { serverError } from "@/lib/http-errors"
 
 export const dynamic = "force-dynamic"
