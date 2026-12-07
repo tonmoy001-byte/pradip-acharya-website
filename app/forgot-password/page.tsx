@@ -6,6 +6,7 @@ import Link from "next/link"
 import SeoNoindex from "@/components/SeoNoindex"
 import PasswordInput from "@/components/PasswordInput"
 import { sendResetPasswordEmail, exchangeResetPasswordToken, resetPassword } from "@/app/actions/auth"
+import { OTP_LENGTH, isCompleteOtp, normalizeOtp } from "@/lib/otp"
 
 function safeNextPath(value: string | null): string {
   if (!value) return "/login"
@@ -59,6 +60,10 @@ export default function ForgotPasswordPage() {
 
     if (!code) {
       setError("OTP প্রবেশ করুন")
+      return
+    }
+    if (!isCompleteOtp(code)) {
+      setError("ইমেইলে পাওয়া কোডটি সম্পূর্ণ প্রবেশ করুন")
       return
     }
     if (newPassword.length < 8) {
@@ -161,12 +166,12 @@ export default function ForgotPasswordPage() {
               id="reset-otp"
               type="text"
               inputMode="numeric"
-              maxLength={6}
+              maxLength={OTP_LENGTH}
               className="form-input"
               style={{ width: "100%" }}
               value={otp}
-              onChange={(e) => setOtp(e.target.value)}
-              placeholder="ইমেইলে পাওয়া ৬-সংখ্যার OTP"
+              onChange={(e) => setOtp(normalizeOtp(e.target.value))}
+              placeholder="ইমেইলে পাওয়া কোড"
               required
               autoComplete="one-time-code"
             />

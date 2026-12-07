@@ -48,14 +48,22 @@ Open the Supabase dashboard for the project and set:
    same `GMAIL_USER` / `GMAIL_APP_PASSWORD` as the app) so verification and
    password-reset mail is not limited by the built-in sender.
 3. **Authentication → Emails → Templates** — both the *Confirm signup* and
-   *Reset password* templates must include the 6-digit token:
+   *Reset password* templates must include the token (the current project
+   issues **8-digit** codes):
 
    ```html
    <p>আপনার কোড: <strong>{{ .Token }}</strong></p>
    ```
 
    The app verifies codes with `verifyOtp`; the default link-only template
-   does not work with the `/verify` and `/reset-password` forms.
+   does not work with the `/verify` and `/forgot-password` forms. The UI
+   accepts 6–8 digits (`lib/otp.ts`), so either the 8-digit default or a
+   6-digit **Authentication → Providers → Email → Email OTP Length** setting
+   works.
+4. **Imported users** — the InsForge export contained no password hashes, so
+   `scripts/import-to-supabase.mjs` created every migrated account with a
+   random password. Those users must reset their password (or an admin must
+   set one) before they can sign in.
 
 ## Production runtime variables
 

@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { useAuth } from "@/lib/auth"
+import { OTP_LENGTH, isCompleteOtp, normalizeOtp } from "@/lib/otp"
 import Link from "next/link"
 import SeoNoindex from "@/components/SeoNoindex"
 
@@ -12,7 +13,7 @@ export default function VerifyPage() {
   const { verifyEmail, resendVerification, user, loading } = useAuth()
 
   const [email, setEmail] = useState("")
-  const [otp, setOtp] = useState(["", "", "", "", "", ""])
+  const [otp, setOtp] = useState<string[]>(() => Array.from({ length: OTP_LENGTH }, () => ""))
   const [error, setError] = useState("")
   const [message, setMessage] = useState("")
   const [submitting, setSubmitting] = useState(false)
@@ -50,15 +51,14 @@ export default function VerifyPage() {
   }, [emailChecked, loading, user, router, searchParams])
 
   function handleOtpChange(index: number, value: string) {
-    if (value.length > 1) value = value.slice(-1)
-    if (value && !/^\d$/.test(value)) return
+    const digit = normalizeOtp(value).slice(-1)
 
     const newOtp = [...otp]
-    newOtp[index] = value
+    newOtp[index] = digit
     setOtp(newOtp)
 
     // Auto-focus next input
-    if (value && index < 5) {
+    if (digit && index < OTP_LENGTH - 1) {
       const next = document.getElementById(`otp-${index + 1}`)
       next?.focus()
     }
@@ -73,10 +73,11 @@ export default function VerifyPage() {
 
   function handleOtpPaste(e: React.ClipboardEvent) {
     e.preventDefault()
-    const pasted = e.clipboardData.getData("text").replace(/\D/g, "").slice(0, 6)
-    if (pasted.length === 6) {
-      setOtp(pasted.split(""))
-      const last = document.getElementById("otp-5")
+    const pasted = normalizeOtp(e.clipboardData.getData("text"))
+    if (pasted.length >= 1) {
+      const next = Array.from({ length: OTP_LENGTH }, (_, i) => pasted[i] ?? "")
+      setOtp(next)
+      const last = document.getElementById(`otp-${Math.min(pasted.length, OTP_LENGTH) - 1}`)
       last?.focus()
     }
   }
@@ -87,8 +88,8 @@ export default function VerifyPage() {
     setMessage("")
 
     const code = otp.join("")
-    if (code.length !== 6) {
-      setError("৬ অংকের কোড প্রবেশ করুন")
+    if (!isCompleteOtp(code)) {
+      setError("ইমেইলে পাওয়া কোডটি সম্পূর্ণ প্রবেশ করুন")
       return
     }
     if (!email.trim()) {
@@ -141,7 +142,7 @@ export default function VerifyPage() {
       <SeoNoindex />
       <div className="page-header">
         <h1>ইমেইল যাচাই করুন</h1>
-        <p>আপনার ইমেইলে প্রেরিত ৬ অংকের কোড প্রবেশ করুন</p>
+        <p>আপনার ইমেইলে প্রেরিত কোডটি প্রবেশ করুন</p>
       </div>
 
       {error && (
@@ -167,7 +168,7 @@ export default function VerifyPage() {
         )}
 
         <div className="form-group" style={{ marginBottom: "var(--sp-6)" }}>
-          <label className="form-label">৬ অংকের কোড</label>
+          <label className="form-label">ইমেইল কোড</label>
           <div style={{ display: "flex", gap: "var(--sp-2)", justifyContent: "center" }}>
             {otp.map((digit, i) => (
               <input
@@ -181,7 +182,9 @@ export default function VerifyPage() {
                 onKeyDown={(e) => handleOtpKeyDown(i, e)}
                 onPaste={i === 0 ? handleOtpPaste : undefined}
                 style={{
-                  width: 48,
+                  flex: "1 1 0",
+                  minWidth: 0,
+                  maxWidth: 48,
                   height: 56,
                   textAlign: "center",
                   fontSize: "1.25rem",
