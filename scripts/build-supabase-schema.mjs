@@ -307,6 +307,26 @@ finalSql = finalSql.replace(
     `${head}  IF p_user_id IS DISTINCT FROM auth.uid() THEN\n    RAISE EXCEPTION 'not authorized' USING ERRCODE = '42501';\n  END IF;\n\n`,
 );
 
+// The snapshot predates db/migrations/025_fix_guest_grant_creation.sql. Its
+// guest branch inserts user_id = NULL without is_guest / guest_token_hash /
+// expires_at, which violates grant_has_owner and breaks every guest
+// fulfillment. Restore the fixed insert (guest grants get the order token and
+// an 'infinity' expiry; downloads remain unlimited).
+finalSql = finalSql.replace(
+  /insert into download_grants \(\n\s*order_id, order_item_id, user_id, token_hash,\n\s*max_downloads, download_count, expires_at\n\s*\) values \(\n\s*p_order_id, v_item\.item_id, NULL,\n\s*encode\(sha256\(gen_random_bytes\(32\)\), 'hex'\),\n\s*NULL, 0, NULL\n\s*\)\n\s*on conflict do nothing/,
+  `insert into download_grants (
+        order_id, order_item_id, user_id, token_hash,
+        max_downloads, download_count, expires_at,
+        is_guest, guest_token_hash
+      ) values (
+        p_order_id, v_item.item_id, NULL,
+        encode(sha256(gen_random_bytes(32)), 'hex'),
+        NULL, 0, 'infinity'::timestamptz,
+        true, v_order.guest_token_hash
+      )
+      on conflict do nothing`,
+);
+
 writeFileSync(out, finalSql, "utf8");
 
 console.log("wrote", out);

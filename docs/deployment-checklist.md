@@ -28,6 +28,7 @@ Apply the schema once on an empty project, then import the InsForge export:
 
 ```bash
 node --env-file=.env.local scripts/apply-supabase-schema.mjs db/supabase/001_schema.sql
+node --env-file=.env.local scripts/apply-supabase-schema.mjs db/supabase/002_fix_guest_fulfillment.sql --force
 node --env-file=.env.local scripts/import-to-supabase.mjs
 node --env-file=.env.local scripts/verify-supabase.mjs
 ```

@@ -6,7 +6,9 @@ InsForge deployment; the current Supabase schema is generated into
 `db/supabase/001_schema.sql` by `scripts/build-supabase-schema.mjs`.
 
 If the Supabase database ever needs rebuilding, run `db/supabase/001_schema.sql`
-once on an empty `public` schema (Supabase SQL editor or `psql`).
+once on an empty `public` schema (Supabase SQL editor or `psql`), then run
+`db/supabase/002_fix_guest_fulfillment.sql` (the snapshot predates migration
+025 and would otherwise re-create a guest fulfillment bug).
 
 - `001`–`007`: core RPCs (`is_admin`, book CRUD, order approve/reject).
 - `008`: admin update-book fix.

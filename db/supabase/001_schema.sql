@@ -1502,11 +1502,13 @@ begin
 
       insert into download_grants (
         order_id, order_item_id, user_id, token_hash,
-        max_downloads, download_count, expires_at
+        max_downloads, download_count, expires_at,
+        is_guest, guest_token_hash
       ) values (
         p_order_id, v_item.item_id, NULL,
         encode(sha256(gen_random_bytes(32)), 'hex'),
-        NULL, 0, NULL
+        NULL, 0, 'infinity'::timestamptz,
+        true, v_order.guest_token_hash
       )
       on conflict do nothing
       returning id into v_grant_id;

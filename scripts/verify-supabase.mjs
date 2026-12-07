@@ -160,7 +160,12 @@ for (const file of exported) {
   const rows = JSON.parse(readFileSync(path.join(exportDir, "data", file), "utf8"))
   if (!Array.isArray(rows) || rows.length === 0) continue
   const got = await restCount(table, serviceHeaders)
-  check(got.count === rows.length, `${table}: ${got.count}/${rows.length}`)
+  // The live database keeps accepting new rows after the import (new orders,
+  // payment attempts, grants...). Parity only fails when rows are MISSING.
+  check(got.count >= rows.length, `${table}: ${got.count}/${rows.length} imported`)
+  if (got.count > rows.length) {
+    console.log(`  info  ${table} has ${got.count - rows.length} newer row(s) since the export`)
+  }
 }
 
 // ---------- anon access ----------
