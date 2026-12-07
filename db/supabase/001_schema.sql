@@ -1508,7 +1508,8 @@ begin
         p_order_id, v_item.item_id, NULL,
         encode(sha256(gen_random_bytes(32)), 'hex'),
         NULL, 0, 'infinity'::timestamptz,
-        true, v_order.guest_token_hash
+        true,
+        encode(sha256((v_order.guest_token_hash || ':' || v_item.item_id::text)::bytea), 'hex')
       )
       on conflict do nothing
       returning id into v_grant_id;

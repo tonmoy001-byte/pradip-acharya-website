@@ -106,6 +106,10 @@ begin
     loop
       v_grant_id := null;
 
+      -- download_grants.guest_token_hash has a UNIQUE index, so every grant in
+      -- a multi-item guest order needs its own value. It is never used for
+      -- authorization (authorize_guest_download compares the ORDER token), only
+      -- to satisfy grant_has_owner.
       insert into download_grants (
         order_id, order_item_id, user_id, token_hash,
         max_downloads, download_count, expires_at,
@@ -114,7 +118,8 @@ begin
         p_order_id, v_item.item_id, NULL,
         encode(sha256(gen_random_bytes(32)), 'hex'),
         NULL, 0, 'infinity'::timestamptz,
-        true, v_order.guest_token_hash
+        true,
+        encode(sha256((v_order.guest_token_hash || ':' || v_item.item_id::text)::bytea), 'hex')
       )
       on conflict do nothing
       returning id into v_grant_id;
