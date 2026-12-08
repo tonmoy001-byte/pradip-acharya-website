@@ -86,10 +86,30 @@ export async function signUp(email: string, password: string, name?: string) {
       },
     })
 
-    if (error) return { error: error.message || "Sign up failed" }
+    if (error) {
+      // Supabase's built-in sender allows only a couple of messages per hour;
+      // show that in Bengali instead of the raw English error.
+      if (/rate limit|too many requests/i.test(error.message || "")) {
+        return {
+          error:
+            "এখন ইমেইল পাঠানোর সীমা শেষ। কিছুক্ষণ পরে আবার চেষ্টা করুন, অথবা ইতিমধ্যে অ্যাকাউন্ট থাকলে সাইন ইন করুন।",
+        }
+      }
+      return { error: error.message || "Sign up failed" }
+    }
 
     // When email confirmation is enabled, signUp returns a user but no session.
     if (!data.session) {
+      // Supabase deliberately hides whether an address is registered: for an
+      // existing account it returns a user with an empty identities array and
+      // sends NO email. Showing "link sent" there is a lie that sends people to
+      // a mailbox that will never receive anything.
+      if (Array.isArray(data.user?.identities) && data.user.identities.length === 0) {
+        return {
+          error:
+            "এই ইমেইল দিয়ে ইতিমধ্যে একটি অ্যাকাউন্ট আছে, নতুন অ্যাকাউন্ট তৈরি হয়নি। সাইন ইন করুন; পাসওয়ার্ড মনে না থাকলে ‘পাসওয়ার্ড ভুলে গেছেন’ দিয়ে নতুন পাসওয়ার্ড সেট করুন।",
+        }
+      }
       return {
         requireEmailVerification: true,
         message:
