@@ -47,19 +47,20 @@ Open the Supabase dashboard for the project and set:
 2. **Authentication → Emails → SMTP** — use the project's Gmail account (the
    same `GMAIL_USER` / `GMAIL_APP_PASSWORD` as the app) so verification and
    password-reset mail is not limited by the built-in sender.
-3. **Authentication → Emails → Templates** — both the *Confirm signup* and
-   *Reset password* templates must include the token (the current project
-   issues **8-digit** codes):
+3. **Authentication → Emails → Templates** — the app uses the **link** in the
+   email (no typed code). Two options:
+   - Keep the default templates (`{{ .ConfirmationURL }}`). Works when the
+     link is opened in the same browser that signed up (the PKCE verifier
+     cookie must still exist).
+   - Recommended for links opened on another device: point the templates at
+     the token-hash endpoints, which need no local cookie:
+     - *Confirm signup*:
+       `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email`
+     - *Reset password*:
+       `{{ .SiteURL }}/auth/recovery?token_hash={{ .TokenHash }}&type=recovery`
 
-   ```html
-   <p>আপনার কোড: <strong>{{ .Token }}</strong></p>
-   ```
-
-   The app verifies codes with `verifyOtp`; the default link-only template
-   does not work with the `/verify` and `/forgot-password` forms. The UI
-   accepts 6–8 digits (`lib/otp.ts`), so either the 8-digit default or a
-   6-digit **Authentication → Providers → Email → Email OTP Length** setting
-   works.
+   The link exchanges into a session at `/auth/confirm` or `/auth/recovery`
+   and redirects to `/account` or `/reset-password`.
 4. **Imported users** — the InsForge export contained no password hashes, so
    `scripts/import-to-supabase.mjs` created every migrated account with a
    random password. Those users must reset their password (or an admin must

@@ -22,6 +22,14 @@ export default function LoginPage() {
   const searchParams = useSearchParams()
   const nextPath = safeNextPath(searchParams?.get("next"), "/")
 
+  // Surface a failed/expired email link coming back from /auth/confirm or
+  // /auth/recovery.
+  useEffect(() => {
+    if (searchParams?.get("authError") === "link") {
+      setError("লিংকটি মেয়াদোত্তীর্ণ বা অবৈধ। আবার চেষ্টা করুন।")
+    }
+  }, [searchParams])
+
   // Redirect if already logged in
   useEffect(() => {
     if (!loading && user) {

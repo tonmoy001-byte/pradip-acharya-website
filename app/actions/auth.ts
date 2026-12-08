@@ -82,7 +82,7 @@ export async function signUp(email: string, password: string, name?: string) {
       password,
       options: {
         data: name ? { name } : undefined,
-        emailRedirectTo: origin ? `${origin}/verify` : undefined,
+        emailRedirectTo: origin ? `${origin}/auth/confirm` : undefined,
       },
     })
 
@@ -93,7 +93,7 @@ export async function signUp(email: string, password: string, name?: string) {
       return {
         requireEmailVerification: true,
         message:
-          "অ্যাকাউন্ট তৈরি হয়েছে। আপনার ইমেইলে একটি যাচাইকরণ কোড পাঠানো হয়েছে। কোডটি প্রবেশ করুন।",
+          "অ্যাকাউন্ট তৈরি হয়েছে। আপনার ইমেইলে একটি যাচাইকরণ লিংক পাঠানো হয়েছে। লিংকটিতে ক্লিক করুন।",
       }
     }
 
@@ -149,7 +149,7 @@ export async function resendVerification(email: string) {
     const { error } = await auth.auth.resend({
       type: "signup",
       email,
-      options: { emailRedirectTo: origin ? `${origin}/verify` : undefined },
+      options: { emailRedirectTo: origin ? `${origin}/auth/confirm` : undefined },
     })
     if (error) {
       console.error("[auth] resend failed:", error.message)
@@ -167,7 +167,7 @@ export async function sendResetPasswordEmail(email: string) {
     const auth = await createAuthClient()
     const origin = siteOrigin()
     const { error } = await auth.auth.resetPasswordForEmail(email, {
-      redirectTo: origin ? `${origin}/reset-password` : undefined,
+      redirectTo: origin ? `${origin}/auth/recovery` : undefined,
     })
     if (error) {
       console.error("[auth] reset-send failed:", error.message)
@@ -176,30 +176,6 @@ export async function sendResetPasswordEmail(email: string) {
     return { success: true }
   } catch (e: unknown) {
     console.error("[auth] reset-send exception:", e instanceof Error ? e.message : e)
-    return { error: "Server error" }
-  }
-}
-
-/**
- * Verify the 6-digit recovery code. A successful verification creates a
- * short-lived session (cookie) that `resetPassword` then uses to set the new
- * password. The access token is returned for clients that keep it around.
- */
-export async function exchangeResetPasswordToken(email: string, code: string) {
-  try {
-    const auth = await createAuthClient()
-    const { data, error } = await auth.auth.verifyOtp({
-      email,
-      token: code,
-      type: "recovery",
-    })
-    if (error || !data.session) {
-      console.error("[auth] exchange reset token failed:", error?.message)
-      return { error: error?.message || "ভুল বা মেয়াদোত্তীর্ণ OTP" }
-    }
-    return { token: data.session.access_token }
-  } catch (e: unknown) {
-    console.error("[auth] exchange reset token exception:", e instanceof Error ? e.message : e)
     return { error: "Server error" }
   }
 }
@@ -244,7 +220,7 @@ export async function resetPassword(
       return { success: true }
     }
 
-    return { error: "রিসেট সেশন পাওয়া যায়নি। আবার OTP পাঠান।" }
+    return { error: "রিসেট লিংকটি মেয়াদোত্তীর্ণ। আবার লিংক পাঠান।" }
   } catch (e: unknown) {
     console.error("[auth] reset exception:", e instanceof Error ? e.message : e)
     return { error: "Server error" }

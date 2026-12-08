@@ -21,10 +21,10 @@ export default function ResetPasswordPage() {
   const [ready, setReady] = useState(false)
 
   useEffect(() => {
-    // Supabase recovery links land here with either
-    //   #access_token=...&refresh_token=...&type=recovery
-    // (implicit flow) or ?token=... (legacy). The 6-digit OTP flow does not
-    // touch this page at all — it runs on /forgot-password.
+    // Supabase recovery links normally arrive here after /auth/recovery has
+    // already exchanged them for a session cookie. Older/implicit links can
+    // still carry #access_token=...&refresh_token=...&type=recovery, and a
+    // legacy link can carry ?token=.... Accept all three shapes.
     const hash = new URLSearchParams(window.location.hash.replace(/^#/, ""))
     const hashError = hash.get("error_description")
     const hashToken = hash.get("access_token")
@@ -42,13 +42,12 @@ export default function ResetPasswordPage() {
     if (hashToken && hashType === "recovery") {
       setToken(hashToken)
       setRefreshToken(hashRefreshToken || "")
-      setReady(true)
     } else if (legacyToken) {
       setToken(legacyToken)
-      setReady(true)
-    } else {
-      setError("রিসেট লিংকটি অবৈধ বা মেয়াদোত্তীর্ণ। আবার OTP পাঠান।")
     }
+    // No token in the URL is the normal link flow: the session cookie from
+    // /auth/recovery authorizes the update.
+    setReady(true)
   }, [searchParams])
 
   async function handleSubmit(e: React.FormEvent) {
@@ -62,10 +61,6 @@ export default function ResetPasswordPage() {
     }
     if (newPassword !== confirmPassword) {
       setError("পাসওয়ার্ড মিলছে না")
-      return
-    }
-    if (!token) {
-      setError("রিসেট টোকেন পাওয়া যায়নি। লিংকটি সঠিক কিনা চেক করুন।")
       return
     }
 
