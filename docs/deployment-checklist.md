@@ -44,12 +44,14 @@ Open the Supabase dashboard for the project and set:
    - Site URL: `https://pradipuponnash.com`
    - Redirect URLs: `https://pradipuponnash.com/**`,
      `https://www.pradipuponnash.com/**`
-2. **Authentication → Emails → SMTP** — use the project's SMTP relay (Resend:
-   host `smtp.resend.com`, port `465`, user `resend`, password = Resend API
-   key, sender = an address on the verified domain) so verification and
-   password-reset mail is not limited by the built-in sender. The app's own
-   mail uses the same relay through `SMTP_HOST` / `SMTP_USER` / `SMTP_PASS` /
-   `EMAIL_FROM`.
+2. **Authentication → Emails → SMTP** — configured for **Resend**:
+   - host `smtp.resend.com`, port `465`
+   - user `resend`, password = Resend API key (sending access)
+   - sender `no-reply@pradipuponnash.com`, name `Pradip Kumar Acharya`
+   - Supabase email rate limit raised to 30/hour
+   - The domain is verified in Resend (a send from `no-reply@pradipuponnash.com`
+     returns `200`). The app's own mail uses the same relay through
+     `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` / `EMAIL_FROM`.
 3. **Authentication → Emails → Templates** — the app uses the **link** in the
    email (no typed code). Two options:
    - Keep the default templates (`{{ .ConfirmationURL }}`). Works when the

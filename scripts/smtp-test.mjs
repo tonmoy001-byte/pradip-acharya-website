@@ -10,7 +10,13 @@ import fs from "node:fs"
 const env = {}
 for (const line of fs.readFileSync(new URL("../.env.local", import.meta.url), "utf8").split(/\r?\n/)) {
   const m = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line)
-  if (m) env[m[1]] = m[2].trim().replace(/^["']|["']$/g, "")
+  if (m) {
+    let value = m[2].trim()
+    // Strip one pair of matching outer quotes, leaving inner quotes intact.
+    const quoted = /^(["'])(.*)\1$/.exec(value)
+    if (quoted) value = quoted[2]
+    env[m[1]] = value
+  }
 }
 
 const host = env.SMTP_HOST || "smtp.gmail.com"
