@@ -1,10 +1,10 @@
 // app/api/contact/route.ts
 // POST /api/contact — validate, gate spam, and email the submission to the
-// admin-configured contact inbox via Gmail SMTP. Nothing is stored.
+// admin-configured contact inbox via SMTP (lib/mailer.ts). Nothing is stored.
 
 import { NextResponse } from "next/server"
 import { createHash } from "node:crypto"
-import nodemailer from "nodemailer"
+import { createMailTransport, mailConfig } from "@/lib/mailer"
 import { getSiteSettings } from "@/lib/api"
 import {
   isBotSubmission,
@@ -155,10 +155,9 @@ export async function POST(req: Request) {
       )
     }
 
-    const user = process.env.GMAIL_USER
-    const pass = process.env.GMAIL_APP_PASSWORD
-    if (!user || !pass) {
-      console.error("contact: GMAIL_USER / GMAIL_APP_PASSWORD not configured")
+    const smtp = mailConfig()
+    if (!smtp) {
+      console.error("contact: SMTP credentials not configured")
       return NextResponse.json(
         { ok: false, error: "ইমেইল পাঠানো সাময়িকভাবে বন্ধ আছে।" },
         { status: 503, headers: NO_STORE },
@@ -174,19 +173,11 @@ export async function POST(req: Request) {
     }
     const mail = buildContactEmail(data)
 
-    // 6. Send via Gmail SMTP.
-    const transporter = nodemailer.createTransport({
-      host: "smtp.gmail.com",
-      port: 587,
-      secure: false,
-      auth: { user, pass },
-      connectionTimeout: 10_000,
-      greetingTimeout: 10_000,
-      socketTimeout: 10_000,
-    })
+    // 6. Send via the configured SMTP relay.
+    const transporter = createMailTransport(smtp)
 
     await transporter.sendMail({
-      from: `"Pradipkumarwebsite" <${user}>`,
+      from: smtp.from,
       to: recipient,
       replyTo: data.email,
       subject: mail.subject,

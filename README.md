@@ -20,7 +20,8 @@ Copy `.env.example` to `.env.local` and fill in real values. Never commit
 - `APP_URL` — server-side public origin used for NagorikPay redirect/webhook URLs and guest email exchange links (production: https://pradipuponnash.com; local: http://localhost:3000). Required; app fails fast if missing or localhost in production.
 - `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` — Supabase project credentials
 - `NAGORIKPAY_API_KEY`, `NAGORIKPAY_BASE_URL`, `NAGORIKPAY_WEBHOOK_SECRET` — payment gateway
-- `GMAIL_USER`, `GMAIL_APP_PASSWORD` — contact-form mail and guest download delivery (server-only)
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM` — SMTP relay for contact-form mail and guest download delivery (server-only). Resend: `smtp.resend.com`, `465`, `resend`, the Resend API key, `"Pradipkumarwebsite" <no-reply@pradipuponnash.com>`
+- `GMAIL_USER`, `GMAIL_APP_PASSWORD` — legacy Gmail fallback used when the `SMTP_*` variables are absent
 - `GUEST_RATE_LIMIT_SALT`, `CONTACT_RATE_LIMIT_SALT` — rate-limiting salts
 - `NEXT_PUBLIC_SUPPORT_EMAIL`, `NEXT_PUBLIC_WHATSAPP_NUMBER`, `NEXT_PUBLIC_GA_ID` — optional, empty until the owner provides them
 
@@ -45,7 +46,7 @@ Statuses handled:
 
 `fulfill_paid_order` (migration `012`) creates `download_grants` for each digital `order_item`; idempotent and callable by service client.
 
-Email delivery uses Gmail SMTP (`lib/email.ts`). Configure `GMAIL_USER` and `GMAIL_APP_PASSWORD` in the runtime that actually runs the Next.js application. Supabase Auth SMTP uses the same Gmail account for signup verification and password reset emails.
+Email delivery uses SMTP (`lib/mailer.ts`). Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` and `EMAIL_FROM` in the runtime that actually runs the Next.js application (Resend: `smtp.resend.com:465`, user `resend`, password = API key, sender on the verified domain). `GMAIL_USER` / `GMAIL_APP_PASSWORD` still work as a fallback. Supabase Auth SMTP should point at the same relay so signup verification and password-reset mail is delivered reliably.
 
 Testing a signed webhook locally:
 ```bash

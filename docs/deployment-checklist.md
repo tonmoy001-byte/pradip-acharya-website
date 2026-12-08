@@ -44,9 +44,12 @@ Open the Supabase dashboard for the project and set:
    - Site URL: `https://pradipuponnash.com`
    - Redirect URLs: `https://pradipuponnash.com/**`,
      `https://www.pradipuponnash.com/**`
-2. **Authentication → Emails → SMTP** — use the project's Gmail account (the
-   same `GMAIL_USER` / `GMAIL_APP_PASSWORD` as the app) so verification and
-   password-reset mail is not limited by the built-in sender.
+2. **Authentication → Emails → SMTP** — use the project's SMTP relay (Resend:
+   host `smtp.resend.com`, port `465`, user `resend`, password = Resend API
+   key, sender = an address on the verified domain) so verification and
+   password-reset mail is not limited by the built-in sender. The app's own
+   mail uses the same relay through `SMTP_HOST` / `SMTP_USER` / `SMTP_PASS` /
+   `EMAIL_FROM`.
 3. **Authentication → Emails → Templates** — the app uses the **link** in the
    email (no typed code). Two options:
    - Keep the default templates (`{{ .ConfirmationURL }}`). Works when the
@@ -80,6 +83,11 @@ SUPABASE_SERVICE_ROLE_KEY
 NAGORIKPAY_API_KEY
 NAGORIKPAY_BASE_URL
 NAGORIKPAY_WEBHOOK_SECRET
+SMTP_HOST
+SMTP_PORT
+SMTP_USER
+SMTP_PASS
+EMAIL_FROM
 GMAIL_USER
 GMAIL_APP_PASSWORD
 GUEST_RATE_LIMIT_SALT
@@ -102,11 +110,13 @@ vercel env ls --project website
 
 ## Email provider
 
-- The application uses Gmail SMTP via `lib/email.ts`.
-- `GMAIL_USER` and `GMAIL_APP_PASSWORD` must be configured in the actual
-  application runtime.
-- Supabase Auth has its own SMTP settings (see above); the two must use the
-  same mailbox so guests receive order links and customers receive OTP codes.
+- The application uses the SMTP relay configured in `lib/mailer.ts`
+  (`SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` / `EMAIL_FROM`).
+- `GMAIL_USER` / `GMAIL_APP_PASSWORD` only act as a fallback when the
+  `SMTP_*` variables are absent.
+- Supabase Auth has its own SMTP settings (see above); point both at the same
+  relay so guests receive order links and customers receive confirmation and
+  password-reset mail.
 
 ## Rate-limit salts
 

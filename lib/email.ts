@@ -1,8 +1,8 @@
 // lib/email.ts
-// Guest order delivery mail. Server-only: reads the Gmail SMTP credentials from
-// the environment. Never import this into a Client Component.
+// Guest order delivery mail. Server-only: reads SMTP settings from the
+// environment (see lib/mailer.ts). Never import this into a Client Component.
 
-import nodemailer from "nodemailer"
+import { createMailTransport, mailConfig } from "@/lib/mailer"
 
 function escapeHtml(value: string): string {
   return value
@@ -18,19 +18,10 @@ function escapeHtml(value: string): string {
  * failure so the caller can release the delivery lease and retry later.
  */
 export async function sendDownloadEmail(to: string, link: string): Promise<void> {
-  const user = process.env.GMAIL_USER
-  const pass = process.env.GMAIL_APP_PASSWORD
-  if (!user || !pass) throw new Error("gmail not configured")
+  const config = mailConfig()
+  if (!config) throw new Error("smtp not configured")
 
-  const transporter = nodemailer.createTransport({
-    host: "smtp.gmail.com",
-    port: 587,
-    secure: false,
-    auth: { user, pass },
-    connectionTimeout: 10_000,
-    greetingTimeout: 10_000,
-    socketTimeout: 10_000,
-  })
+  const transporter = createMailTransport(config)
 
   const safeLink = escapeHtml(link)
   const subject = "আপনার ইবুক ডাউনলোড লিংক"
@@ -51,7 +42,7 @@ export async function sendDownloadEmail(to: string, link: string): Promise<void>
   ].join("")
 
   await transporter.sendMail({
-    from: `"Pradipkumarwebsite" <${user}>`,
+    from: config.from,
     to,
     subject,
     text,
@@ -63,19 +54,10 @@ export async function sendDownloadEmail(to: string, link: string): Promise<void>
  * Resend flow: one email listing every paid guest order's download link.
  */
 export async function sendGuestLinksEmail(to: string, links: string[]): Promise<void> {
-  const user = process.env.GMAIL_USER
-  const pass = process.env.GMAIL_APP_PASSWORD
-  if (!user || !pass) throw new Error("gmail not configured")
+  const config = mailConfig()
+  if (!config) throw new Error("smtp not configured")
 
-  const transporter = nodemailer.createTransport({
-    host: "smtp.gmail.com",
-    port: 587,
-    secure: false,
-    auth: { user, pass },
-    connectionTimeout: 10_000,
-    greetingTimeout: 10_000,
-    socketTimeout: 10_000,
-  })
+  const transporter = createMailTransport(config)
 
   const linkLines = links.map((l, i) => `${i + 1}. ${l}`).join("\n")
   const linkHtml = links
@@ -99,7 +81,7 @@ export async function sendGuestLinksEmail(to: string, links: string[]): Promise<
   ].join("")
 
   await transporter.sendMail({
-    from: `"Pradipkumarwebsite" <${user}>`,
+    from: config.from,
     to,
     subject,
     text,

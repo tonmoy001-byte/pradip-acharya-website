@@ -48,7 +48,7 @@ Unlimited, no expiry (migration 019). `download_count` / `last_downloaded_at` ar
 
 ## Runtime configuration
 
-- Guest email uses Gmail SMTP (`lib/email.ts`), independent of Supabase Auth's own SMTP settings.
-- `GMAIL_USER` and `GMAIL_APP_PASSWORD` must be configured in the application runtime.
+- Guest email uses the app's SMTP relay (`lib/mailer.ts`), independent of Supabase Auth's own SMTP settings.
+- Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` and `EMAIL_FROM` in the application runtime (`GMAIL_USER` / `GMAIL_APP_PASSWORD` still work as a fallback).
 - `GUEST_RATE_LIMIT_SALT` is a private random string, not a provider credential. Generate it with `openssl rand -hex 32`.
 - `APP_URL` and `NEXT_PUBLIC_SITE_URL` must both be `https://pradipuponnash.com` in production.
