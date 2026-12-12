@@ -224,6 +224,8 @@ DECLARE
   v_book_id text;
   v_fmt jsonb;
 BEGIN
+  PERFORM public.require_admin();
+
   INSERT INTO books (title, author, category, subcategory, subcategory_slug,
     description, synopsis, cover_primary, cover_hover, featured, is_new, trending, is_demo)
   VALUES (p_title, p_author, p_category, COALESCE(p_subcategory, ''), COALESCE(p_subcategory_slug, ''),
@@ -266,10 +268,13 @@ CREATE OR REPLACE FUNCTION public.admin_create_post_impl(p_title text, p_slug te
  RETURNS uuid
  LANGUAGE plpgsql
  SECURITY DEFINER
+ SET search_path TO 'public', 'extensions'
 AS $function$
 DECLARE
   v_id UUID;
 BEGIN
+  PERFORM public.require_admin();
+
   INSERT INTO posts (title, slug, content, excerpt, cover_image, post_type, status, tags,
     meta_title, meta_description, author_name, published_at)
   VALUES (p_title, p_slug, COALESCE(p_content, ''), p_excerpt, p_cover_image,
@@ -305,6 +310,8 @@ DECLARE
     v_order_count int;
     v_asset_count int;
 BEGIN
+  PERFORM public.require_admin();
+
     IF NOT EXISTS (SELECT 1 FROM books WHERE id = v_book_id) THEN
         RAISE EXCEPTION 'Book not found: %', v_book_id;
     END IF;
@@ -348,8 +355,11 @@ CREATE OR REPLACE FUNCTION public.admin_delete_post_impl(p_post_id uuid)
  RETURNS void
  LANGUAGE plpgsql
  SECURITY DEFINER
+ SET search_path TO 'public', 'extensions'
 AS $function$
 BEGIN
+  PERFORM public.require_admin();
+
   DELETE FROM posts WHERE id = p_post_id;
 END;
 $function$;
@@ -386,6 +396,8 @@ DECLARE
   v_row RECORD;
   v_updated INT;
 BEGIN
+  PERFORM public.require_admin();
+
   UPDATE books SET
     title = p_title, author = p_author, category = p_category,
     subcategory = p_subcategory, subcategory_slug = p_subcategory_slug,
@@ -479,8 +491,11 @@ CREATE OR REPLACE FUNCTION public.admin_update_post_impl(p_post_id uuid, p_title
  RETURNS void
  LANGUAGE plpgsql
  SECURITY DEFINER
+ SET search_path TO 'public', 'extensions'
 AS $function$
 BEGIN
+  PERFORM public.require_admin();
+
   UPDATE posts SET
     title = p_title, slug = p_slug, content = COALESCE(p_content, ''),
     excerpt = p_excerpt, cover_image = p_cover_image,
@@ -514,8 +529,11 @@ CREATE OR REPLACE FUNCTION public.admin_upsert_setting_impl(p_key text, p_value 
  RETURNS void
  LANGUAGE plpgsql
  SECURITY DEFINER
+ SET search_path TO 'public', 'extensions'
 AS $function$
 BEGIN
+  PERFORM public.require_admin();
+
   INSERT INTO site_settings (key, value, category, updated_at)
   VALUES (p_key, p_value, COALESCE(p_category, 'general'), now())
   ON CONFLICT (key) DO UPDATE SET value = p_value, category = COALESCE(p_category, site_settings.category), updated_at = now();
@@ -2291,18 +2309,24 @@ grant execute on function public.begin_payment_attempt(uuid) to authenticated;
 grant execute on function public.consume_download(uuid) to authenticated;
 grant execute on function public.toggle_wishlist(uuid, text) to authenticated;
 
--- Admin routes call these with the signed-in admin's cookie. Each function
--- starts with require_admin(), so the grant alone cannot escalate privileges.
+-- Admin routes call these with the signed-in admin's cookie.
+--
+-- This is an explicit allowlist of the public wrappers only. The internal
+-- admin_*_impl functions are intentionally excluded: they are an
+-- implementation detail and must never be reachable through PostgREST.
+-- Each wrapper calls require_admin() before delegating to its impl, and every
+-- impl also carries its own require_admin() as defense in depth.
 do $$
 declare
   r record;
+  allowed text[] := array['admin_create_book', 'admin_create_post', 'admin_delete_book', 'admin_delete_post', 'admin_update_book', 'admin_update_post', 'admin_upsert_setting'];
 begin
   for r in
     select p.oid::regprocedure as sig
       from pg_proc p
       join pg_namespace n on n.oid = p.pronamespace
      where n.nspname = 'public'
-       and p.proname like 'admin\_%' escape '\'
+       and p.proname = any(allowed)
   loop
     execute format('grant execute on function %s to authenticated', r.sig);
   end loop;

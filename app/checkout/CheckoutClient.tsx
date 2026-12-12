@@ -117,7 +117,7 @@ export default function CheckoutClient({ directItem }: CheckoutClientProps) {
         throw new Error("অবৈধ পেমেন্ট URL")
       }
 
-      window.location.href = paymentUrl
+      window.location.assign(paymentUrl)
     } catch (err: any) {
       setServerError(err.message || "একটি ত্রুটি ঘটেছে। আবার চেষ্টা করুন।")
       setSubmitting(false)
