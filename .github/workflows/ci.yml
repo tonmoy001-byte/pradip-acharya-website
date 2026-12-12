@@ -4,10 +4,31 @@ on:
   pull_request:
   push:
     branches: [main, master]
+  # Weekly dependency audit even when nothing is pushed. This is what turns
+  # "a CVE was published" into a failing check instead of silent drift.
+  schedule:
+    - cron: "0 3 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   check:
     runs-on: ubuntu-latest
+    env:
+      # Placeholders so `next build` can collect page data without secrets.
+      # No network call should depend on these values during the build.
+      APP_URL: https://ci.example.com
+      NEXT_PUBLIC_SITE_URL: https://ci.example.com
+      NEXT_PUBLIC_SUPABASE_URL: https://ci-project.supabase.co
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-anon-key
+      SUPABASE_SERVICE_ROLE_KEY: ci-service-role-key
+      NAGORIKPAY_API_KEY: ci-nagorikpay-key
+      NAGORIKPAY_WEBHOOK_SECRET: ci-webhook-secret
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -16,5 +37,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
+      - run: npm run lint
       - run: npm test
+      - run: npm run check:db
+      - run: npm run build
       - run: npm audit --audit-level=high

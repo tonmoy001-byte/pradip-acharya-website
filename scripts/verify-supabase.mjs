@@ -131,6 +131,12 @@ check(
   dangerous.length === 0,
   `no privileged RPC is callable with anon/authenticated (${dangerous.length} leaked)`,
 )
+
+const implLeaks = granted.filter((r) => /^admin_.*_impl$/.test(r.proname))
+check(
+  implLeaks.length === 0,
+  `no admin_*_impl function is callable with anon/authenticated (${implLeaks.length} leaked)`,
+)
 console.log(`  info  ${granted.length} functions granted to anon/authenticated:`)
 for (const r of granted) console.log(`        ${r.proname}(${r.args})`)
 

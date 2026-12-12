@@ -168,6 +168,30 @@ create extension if not exists "uuid-ossp" with schema extensions;
 grant usage on schema public to anon, authenticated, service_role;
 
 `;
+// Admin RPCs the app calls through PostgREST with the admin's own JWT.
+//
+// Keep this list explicit and never use a name-pattern grant: a wildcard
+// (`like 'admin\_%'`) silently exposed the internal `admin_*_impl` functions,
+// which do not perform the admin check themselves. That regression let any
+// authenticated customer call admin CRUD and settings RPCs directly.
+const ADMIN_RPC_ALLOWLIST = [
+  "admin_create_book",
+  "admin_create_post",
+  "admin_delete_book",
+  "admin_delete_post",
+  "admin_update_book",
+  "admin_update_post",
+  "admin_upsert_setting",
+];
+
+for (const name of ADMIN_RPC_ALLOWLIST) {
+  if (name.endsWith("_impl")) {
+    throw new Error(`ADMIN_RPC_ALLOWLIST must not contain internal impl function: ${name}`);
+  }
+}
+
+const adminRpcArray = ADMIN_RPC_ALLOWLIST.map((name) => `'${name}'`).join(", ");
+
 const footer = `
 -- Supabase storage buckets are created by the import script, not here.
 
@@ -197,18 +221,24 @@ grant execute on function public.begin_payment_attempt(uuid) to authenticated;
 grant execute on function public.consume_download(uuid) to authenticated;
 grant execute on function public.toggle_wishlist(uuid, text) to authenticated;
 
--- Admin routes call these with the signed-in admin's cookie. Each function
--- starts with require_admin(), so the grant alone cannot escalate privileges.
+-- Admin routes call these with the signed-in admin's cookie.
+--
+-- This is an explicit allowlist of the public wrappers only. The internal
+-- admin_*_impl functions are intentionally excluded: they are an
+-- implementation detail and must never be reachable through PostgREST.
+-- Each wrapper calls require_admin() before delegating to its impl, and every
+-- impl also carries its own require_admin() as defense in depth.
 do $$
 declare
   r record;
+  allowed text[] := array[${adminRpcArray}];
 begin
   for r in
     select p.oid::regprocedure as sig
       from pg_proc p
       join pg_namespace n on n.oid = p.pronamespace
      where n.nspname = 'public'
-       and p.proname like 'admin\\_%' escape '\\'
+       and p.proname = any(allowed)
   loop
     execute format('grant execute on function %s to authenticated', r.sig);
   end loop;
@@ -330,7 +360,79 @@ finalSql = finalSql.replace(
       on conflict do nothing`,
 );
 
+// ---------------------------------------------------------------------------
+// Defense in depth for the admin impls.
+//
+// The explicit grant allowlist in the footer is the primary control. These
+// edits make a future grant mistake non-exploitable: every impl checks admin
+// membership itself and pins search_path.
+// ---------------------------------------------------------------------------
+function hardenAdminImpls(text) {
+  return text.replace(
+    /CREATE OR REPLACE FUNCTION public\.(admin_[a-z0-9_]+_impl)\([\s\S]*?\$function\$;/g,
+    (block) => {
+      let out = block;
+      if (!/SET search_path/i.test(out)) {
+        out = out.replace(
+          /(\n LANGUAGE plpgsql\n SECURITY DEFINER)/,
+          "$1\n SET search_path TO 'public', 'extensions'",
+        );
+      }
+      if (!/PERFORM public\.require_admin\(\)/.test(out)) {
+        out = out.replace(
+          /(AS \$function\$[\s\S]*?\nBEGIN\n)/,
+          "$1  PERFORM public.require_admin();\n\n",
+        );
+      }
+      return out;
+    },
+  );
+}
+
+function assertAdminImplsLockedDown(text) {
+  const problems = [];
+
+  const grantRe =
+    /grant\s+execute\s+on\s+function\s+(?:public\.)?([a-z0-9_]+)(?:\s*\([^)]*\))?\s+to\s+([^;]+);/gi;
+  for (const match of text.matchAll(grantRe)) {
+    const fn = match[1].toLowerCase();
+    const roles = match[2].toLowerCase();
+    if (fn.endsWith("_impl") && /\b(anon|authenticated|public)\b/.test(roles)) {
+      problems.push(`grant execute on ${fn} to ${match[2].trim()}`);
+    }
+  }
+
+  if (/like\s+'admin\\_%'/i.test(text)) {
+    problems.push("wildcard admin function grant (`like 'admin\\_%'`) is forbidden");
+  }
+
+  const fnRe =
+    /CREATE OR REPLACE FUNCTION\s+(?:public\.)?(admin_[a-z0-9_]+_impl)\s*\([\s\S]*?\$function\$;/gi;
+  const seen = new Set();
+  for (const match of text.matchAll(fnRe)) {
+    const name = match[1].toLowerCase();
+    const block = match[0];
+    seen.add(name);
+    if (!/PERFORM public\.require_admin\(\)/.test(block)) {
+      problems.push(`${name} does not call require_admin()`);
+    }
+    if (!/SET search_path/i.test(block)) {
+      problems.push(`${name} does not pin search_path`);
+    }
+  }
+  if (seen.size === 0) problems.push("no admin_*_impl functions found to verify");
+
+  if (problems.length > 0) {
+    throw new Error(`Refusing to write unsafe schema:\n - ${problems.join("\n - ")}`);
+  }
+  return seen.size;
+}
+
+finalSql = hardenAdminImpls(finalSql);
+const hardenedImpls = assertAdminImplsLockedDown(finalSql);
+
 writeFileSync(out, finalSql, "utf8");
 
 console.log("wrote", out);
+console.log("admin impls hardened:", hardenedImpls);
 console.log("counts:", Object.fromEntries(Object.entries(buckets).map(([k, v]) => [k, v.length])));
