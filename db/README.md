@@ -9,6 +9,12 @@ The deployable schema lives in **`db/supabase/`** and is applied in order:
 2. `002_fix_guest_fulfillment.sql` — guest grant fix
 3. `003_lock_admin_impls.sql` — revokes EXECUTE on internal `admin_*_impl`
    functions (security fix, see below)
+4. `004_payment_integrity.sql` — unique partial index on
+   `orders(payment_reference)` (one transaction settles at most one order)
+   and per-verdict `payment_events` dedupe
+   `(provider, provider_transaction_id, status)`. Apply before/with the
+   payment-integrity deploy; the generator folds both indexes into
+   `001_schema.sql` for rebuilds.
 
 `db/migrations/` is a **read-only historical archive** from the original
 InsForge deployment. Do not apply it to Supabase and do not edit it: everything
