@@ -5,21 +5,41 @@
 //
 // Settlement rules:
 //   * The gateway is re-verified server-side first; the webhook payload
-//     alone is never trusted.
-//   * The order is located by payment_attempts (txn), then orders.payment_reference,
-//     then gateway metadata.order_id. Never by email/amount/book.
+//     alone is never trusted, and the gateway must echo back the exact
+//     transaction id that was asked about.
+//   * The order is located ONLY through a trusted binding created when the
+//     payment session was started: a payment_attempts row carrying this
+//     transaction id, orders.payment_reference carrying this transaction
+//     id, or gateway metadata.attempt_id pointing at an attempt row.
+//     Caller-supplied order ids (query string, webhook body) and
+//     metadata.order_id on its own NEVER select the order — that was the
+//     replay hole: one real paid transaction could be aimed at a second
+//     unpaid order. Conflicting bindings settle nothing.
+//   * The transaction is atomically claimed (unique
+//     payment_attempts(provider, provider_transaction_id), plus the unique
+//     partial index on orders.payment_reference from migration 004) before
+//     any order state changes, so concurrent verify/webhook calls cannot
+//     settle two orders with one transaction.
 //   * A paid outcome requires a real, finite gateway amount that covers
-//     the order total (compared against the rounded amount we sent).
+//     both the attempt amount and the order total. Underpayment is logged
+//     and recorded as an amount_mismatch payment_event; overpayment is
+//     logged/recorded too but still settles. The actual gateway
+//     payment_method is persisted on the order for reconciliation.
 //   * metadata.user_id (and attempt.user_id) must match the order owner.
 //   * Only pending_payment and payment_review orders can move to paid.
 //     A pending gateway status moves pending_payment -> payment_review; a
 //     later failed status moves a stuck payment_review order back to
-//     pending_payment so the customer can pay again.
+//     pending_payment so the customer can pay again. Pending/failed
+//     verdicts only ever touch the bound order.
 //   * Fulfillment is idempotent: re-running it for an already-paid
 //     order is a safe no-op.
 //   * A different successful transaction on an already-paid order is
 //     recorded as duplicate/refund_required: original reference preserved,
 //     no new grant.
+//   * payment_events are deduped on (provider, transaction, status) —
+//     migration 004 replaces the old (provider, transaction) unique index
+//     so a pending event no longer swallows the later completed event,
+//     while repeated verify polls cannot spam rows.
 
 import { formatNagorikPayAmount } from "@/lib/nagorikpay"
 import { classifyGatewayStatus } from "@/lib/payment-status"
@@ -41,6 +61,7 @@ export type SettleOutcome =
   | { kind: "failed"; order_id: string }
   | { kind: "duplicate"; order_id: string }
   | { kind: "amount_mismatch"; order_id: string }
+  | { kind: "transaction_mismatch" }
   | { kind: "not_found" }
 
 /** Service client type returned by createServiceClient() — intentionally loose. */
@@ -52,6 +73,7 @@ interface OrderRow {
   payment_status: string
   total: number
   payment_reference: string | null
+  payment_method: string | null
   currency: string
   contact: { name?: string; email?: string; phone?: string } | null
 }
@@ -62,10 +84,13 @@ interface AttemptRow {
   user_id: string | null
   status: string
   provider_transaction_id: string | null
+  amount: number | string | null
 }
 
 const ORDER_COLUMNS =
-  "id, user_id, payment_status, total, payment_reference, currency, contact"
+  "id, user_id, payment_status, total, payment_reference, payment_method, currency, contact"
+const ATTEMPT_COLUMNS =
+  "id, order_id, user_id, status, provider_transaction_id, amount"
 
 // The NagorikPay verify response does not include a currency field, so we
 // cannot compare currency here. The store is BDT-only; if a multi-currency
@@ -78,43 +103,78 @@ export function amountCoversOrder(gatewayAmount: unknown, orderTotal: unknown): 
   return paid >= expected
 }
 
+function normalizePaymentMethod(raw: unknown): string | null {
+  if (typeof raw !== "string") return null
+  const method = raw.trim().slice(0, 64)
+  return method.length > 0 ? method : null
+}
+
 async function findAttemptByTxn(client: ServiceClient, transactionId: string): Promise<AttemptRow | null> {
   const { data } = await client.database
     .from("payment_attempts")
-    .select("id, order_id, user_id, status, provider_transaction_id")
+    .select(ATTEMPT_COLUMNS)
     .eq("provider", "nagorikpay")
     .eq("provider_transaction_id", transactionId)
     .limit(1)
   return data && data.length > 0 ? (data[0] as AttemptRow) : null
 }
 
-async function findOrder(client: ServiceClient, transactionId: string, orderId?: string, attempt?: AttemptRow | null): Promise<OrderRow | null> {
-  // 1) Attempt binding (authoritative).
-  if (attempt?.order_id) {
-    const { data } = await client.database
-      .from("orders")
-      .select(ORDER_COLUMNS)
-      .eq("id", attempt.order_id)
-      .limit(1)
-    if (data && data.length > 0) return data[0] as OrderRow
-  }
-  // 2) orders.payment_reference (legacy / pre-attempt).
-  const { data: byRef } = await client.database
+async function findAttemptById(client: ServiceClient, attemptId: string): Promise<AttemptRow | null> {
+  const { data } = await client.database
+    .from("payment_attempts")
+    .select(ATTEMPT_COLUMNS)
+    .eq("id", attemptId)
+    .limit(1)
+  return data && data.length > 0 ? (data[0] as AttemptRow) : null
+}
+
+async function findOrderById(client: ServiceClient, orderId: string): Promise<OrderRow | null> {
+  const { data } = await client.database
+    .from("orders")
+    .select(ORDER_COLUMNS)
+    .eq("id", orderId)
+    .limit(1)
+  return data && data.length > 0 ? (data[0] as OrderRow) : null
+}
+
+async function findOrderByReference(client: ServiceClient, transactionId: string): Promise<OrderRow | null> {
+  const { data } = await client.database
     .from("orders")
     .select(ORDER_COLUMNS)
     .eq("payment_reference", transactionId)
     .limit(1)
-  if (byRef && byRef.length > 0) return byRef[0] as OrderRow
-  // 3) gateway metadata order_id, only if no conflicting binding.
-  if (orderId && !attempt) {
-    const { data } = await client.database
-      .from("orders")
-      .select(ORDER_COLUMNS)
-      .eq("id", orderId)
-      .limit(1)
-    if (data && data.length > 0) return data[0] as OrderRow
+  return data && data.length > 0 ? (data[0] as OrderRow) : null
+}
+
+/**
+ * Insert a payment_event, tolerating the dedupe unique index
+ * (provider, transaction, status). A 23505 here means this exact verdict
+ * was already recorded — expected on verify polling / webhook retries.
+ */
+async function insertPaymentEvent(
+  client: ServiceClient,
+  args: {
+    transactionId: string
+    orderId: string
+    status: string
+    rawPayload?: Record<string, unknown>
+  },
+): Promise<void> {
+  const { error } = await client.database.from("payment_events").insert({
+    provider: "nagorikpay",
+    provider_transaction_id: args.transactionId,
+    order_id: args.orderId,
+    status: args.status,
+    verified: true,
+    ...(args.rawPayload ? { raw_payload: args.rawPayload } : {}),
+  })
+  if (error && (error as { code?: string }).code !== "23505") {
+    console.error("[payment] could not log payment event", {
+      order_id: args.orderId,
+      status: args.status,
+      code: (error as { code?: string }).code,
+    })
   }
-  return null
 }
 
 async function fulfill(client: ServiceClient, order: OrderRow, transactionId: string): Promise<SettleOutcome> {
@@ -148,44 +208,146 @@ async function fulfill(client: ServiceClient, order: OrderRow, transactionId: st
   return { kind: "paid", order_id: order.id, download_ready: true }
 }
 
-async function ensureAttempt(client: ServiceClient, order: OrderRow, transactionId: string, attempt: AttemptRow | null, status: string): Promise<AttemptRow | null> {
-  if (attempt) return attempt
-  // Backfill a row for pre-migration transactions.
-  const { data } = await client.database
+/**
+ * Atomically claim this transaction for the bound order before any order
+ * state changes.
+ *
+ * - Existing attempt (found by transaction id): already claimed.
+ * - Existing attempt (found via metadata.attempt_id) whose stored
+ *   provider_transaction_id is still the payment-URL placeholder from
+ *   creation time: conditionally replace it with the real transaction id.
+ *   The conditional update on the old value makes concurrent claims safe;
+ *   the unique (provider, provider_transaction_id) index is the backstop.
+ * - No attempt yet (legacy order bound only by payment_reference): insert
+ *   one. A unique violation means another order claimed the transaction
+ *   first — that is a replay conflict, reported to the caller.
+ *
+ * Returns { attempt, conflict }. On conflict the caller must not mutate
+ * any order.
+ */
+async function claimTransaction(
+  client: ServiceClient,
+  order: OrderRow,
+  transactionId: string,
+  attempt: AttemptRow | null,
+  statusForNew: string,
+): Promise<{ attempt: AttemptRow | null; conflict: boolean }> {
+  if (attempt) {
+    if (attempt.provider_transaction_id === transactionId) {
+      return { attempt, conflict: false }
+    }
+    // A settled attempt carrying a different transaction id must never be
+    // silently re-pointed; the caller handles it as a duplicate.
+    if (["paid", "refund_required", "refunded"].includes(attempt.status)) {
+      return { attempt, conflict: true }
+    }
+    let query = client.database
+      .from("payment_attempts")
+      .update({ provider_transaction_id: transactionId })
+      .eq("id", attempt.id)
+    query =
+      attempt.provider_transaction_id === null
+        ? query.is("provider_transaction_id", null)
+        : query.eq("provider_transaction_id", attempt.provider_transaction_id)
+    const { data, error } = await query.select("id")
+    if (!error && data && data.length > 0) {
+      return { attempt: { ...attempt, provider_transaction_id: transactionId }, conflict: false }
+    }
+    // Lost a race or hit the unique index: whoever holds the transaction
+    // now decides. Same order -> fine; different order -> replay.
+    const holder = await findAttemptByTxn(client, transactionId)
+    if (holder && holder.order_id !== order.id) return { attempt: holder, conflict: true }
+    if (holder) return { attempt: holder, conflict: false }
+    const refreshed = await findAttemptById(client, attempt.id)
+    if (refreshed?.provider_transaction_id === transactionId) {
+      return { attempt: refreshed, conflict: false }
+    }
+    return { attempt: refreshed ?? attempt, conflict: true }
+  }
+
+  // Backfill a row for pre-attempt transactions. The insert itself is the
+  // atomic claim thanks to the unique (provider, provider_transaction_id).
+  const { data, error } = await client.database
     .from("payment_attempts")
     .insert({
       order_id: order.id,
       user_id: order.user_id,
       provider: "nagorikpay",
       provider_transaction_id: transactionId,
-      status,
+      status: statusForNew,
       amount: order.total,
       currency: order.currency || "BDT",
-      completed_at: status === "paid" ? new Date().toISOString() : null,
+      completed_at: statusForNew === "paid" ? new Date().toISOString() : null,
     })
-    .select("id, order_id, user_id, status, provider_transaction_id")
+    .select(ATTEMPT_COLUMNS)
     .limit(1)
-  // Unique violation -> fetch existing.
-  if (!data || data.length === 0) {
-    return findAttemptByTxn(client, transactionId)
+  if (data && data.length > 0) return { attempt: data[0] as AttemptRow, conflict: false }
+  const holder = await findAttemptByTxn(client, transactionId)
+  if (holder) {
+    return { attempt: holder, conflict: holder.order_id !== order.id }
   }
-  return data[0] as AttemptRow
+  if (error && (error as { code?: string }).code !== "23505") {
+    console.error("[payment] attempt claim insert failed", {
+      order_id: order.id,
+      code: (error as { code?: string }).code,
+    })
+  }
+  // No row and no holder: the unique orders.payment_reference index and the
+  // conditional paid update still protect the order transition.
+  return { attempt: null, conflict: false }
 }
 
 export async function settleNagorikPayTransaction(args: {
   client: ServiceClient
   transactionId: string
   gateway: NagorikPayVerifyResult
-  orderId?: string
 }): Promise<SettleOutcome> {
   const { client, transactionId, gateway } = args
-  const orderId = args.orderId ?? (gateway.metadata?.order_id as string | undefined)
 
-  const attempt = await findAttemptByTxn(client, transactionId)
-  const order = await findOrder(client, transactionId, orderId, attempt)
+  // The gateway must be talking about the transaction we asked about.
+  if (gateway.transaction_id !== transactionId) {
+    console.error("[payment] gateway transaction id mismatch", {
+      requested: transactionId,
+      returned: gateway.transaction_id,
+    })
+    return { kind: "transaction_mismatch" }
+  }
+
+  // Resolve the trusted binding. metadata.order_id is deliberately NOT a
+  // binding source on its own; it is only cross-checked below.
+  const attemptByTxn = await findAttemptByTxn(client, transactionId)
+  const metaAttemptId =
+    typeof gateway.metadata?.attempt_id === "string" && gateway.metadata.attempt_id
+      ? gateway.metadata.attempt_id
+      : null
+  const attemptByMeta = metaAttemptId ? await findAttemptById(client, metaAttemptId) : null
+  const orderByRef = await findOrderByReference(client, transactionId)
+
+  if (attemptByTxn && attemptByMeta && attemptByTxn.id !== attemptByMeta.id) {
+    console.error("[payment] conflicting attempt bindings", { transactionId })
+    return { kind: "not_found" }
+  }
+  const attempt = attemptByTxn ?? attemptByMeta
+
+  if (attempt && orderByRef && attempt.order_id !== orderByRef.id) {
+    console.error("[payment] transaction replay blocked", {
+      transactionId,
+      attempt_order_id: attempt.order_id,
+      reference_order_id: orderByRef.id,
+    })
+    return { kind: "not_found" }
+  }
+
+  const order = attempt ? await findOrderById(client, attempt.order_id) : orderByRef
   if (!order) return { kind: "not_found" }
 
-  // Ownership checks.
+  // Cross-checks: gateway metadata and the attempt must agree with the
+  // bound order's owner. Any disagreement settles nothing.
+  const metaOrderId = gateway.metadata?.order_id
+  if (typeof metaOrderId === "string" && metaOrderId && metaOrderId !== order.id) {
+    console.error("[payment] metadata order mismatch", { order_id: order.id })
+    return { kind: "not_found" }
+  }
   const metaUser = gateway.metadata?.user_id
   if (typeof metaUser === "string" && order.user_id && metaUser !== order.user_id) {
     console.error("[payment] metadata user mismatch", { order_id: order.id })
@@ -196,22 +358,37 @@ export async function settleNagorikPayTransaction(args: {
     return { kind: "not_found" }
   }
 
+  const outcome = classifyGatewayStatus(gateway.status)
+  const paymentMethod = normalizePaymentMethod(gateway.payment_method)
+
   // Already paid: idempotent handling.
   if (order.payment_status === "paid") {
-    if (order.payment_reference === transactionId || attempt?.status === "paid" || !order.payment_reference) {
+    const isSameTransaction =
+      order.payment_reference === transactionId || attempt?.status === "paid"
+    if (isSameTransaction || (!order.payment_reference && outcome === "paid")) {
+      // Persist the real method if the placeholder is still there.
+      if (paymentMethod && (!order.payment_method || order.payment_method === "nagorikpay")) {
+        await client.database
+          .from("orders")
+          .update({ payment_method: paymentMethod })
+          .eq("id", order.id)
+      }
       return fulfill(client, order, transactionId)
     }
 
-    // Different successful transaction on a paid order -> duplicate/refund_required.
-    const outcome = classifyGatewayStatus(gateway.status)
     if (outcome === "paid") {
-      const att = await ensureAttempt(client, order, transactionId, attempt, "refund_required")
+      // Different successful transaction on a paid order -> duplicate.
+      const claim = await claimTransaction(client, order, transactionId, attempt, "refund_required")
+      if (claim.conflict && claim.attempt && claim.attempt.order_id !== order.id) {
+        return { kind: "not_found" }
+      }
+      const att = claim.attempt
       let duplicateOf: string | null = null
       if (order.payment_reference) {
         const orig = await findAttemptByTxn(client, order.payment_reference)
         duplicateOf = orig?.id ?? null
       }
-      if (att) {
+      if (att && att.order_id === order.id) {
         await client.database
           .from("payment_attempts")
           .update({
@@ -221,88 +398,116 @@ export async function settleNagorikPayTransaction(args: {
           })
           .eq("id", att.id)
       }
-      const { error: evErr } = await client.database.from("payment_events").insert({
-        provider: "nagorikpay",
-        provider_transaction_id: transactionId,
-        order_id: order.id,
+      await insertPaymentEvent(client, {
+        transactionId,
+        orderId: order.id,
         status: "duplicate",
-        verified: true,
-        raw_payload: gateway as unknown as Record<string, unknown>,
+        rawPayload: gateway as unknown as Record<string, unknown>,
       })
-      if (evErr && (evErr as { code?: string }).code !== "23505") {
-        console.error("[payment] could not log duplicate event", { order_id: order.id })
-      }
       return { kind: "duplicate", order_id: order.id }
     }
-    // Not a paid outcome: record event, do not touch order.
-    await client.database.from("payment_events").insert({
-      provider: "nagorikpay",
-      provider_transaction_id: transactionId,
-      order_id: order.id,
+    // Not a paid outcome: record event, do not touch the order, and never
+    // adopt this transaction as the order's reference.
+    await insertPaymentEvent(client, {
+      transactionId,
+      orderId: order.id,
       status: outcome === "pending" ? "pending" : "failed",
-      verified: true,
     })
     return { kind: outcome === "pending" ? "pending" : "failed", order_id: order.id }
   }
 
-  const outcome = classifyGatewayStatus(gateway.status)
-
   if (outcome === "pending") {
-    if (order.payment_status === "pending_payment") {
+    const claim = await claimTransaction(client, order, transactionId, attempt, "pending")
+    if (claim.conflict) return { kind: "not_found" }
+    if (
+      order.payment_status === "pending_payment" &&
+      (!order.payment_reference || order.payment_reference === transactionId)
+    ) {
       await client.database
         .from("orders")
         .update({ payment_status: "payment_review", payment_reference: transactionId })
         .eq("id", order.id)
         .eq("payment_status", "pending_payment")
     }
-    const att = await ensureAttempt(client, order, transactionId, attempt, "pending")
-    if (att) {
+    if (claim.attempt) {
       await client.database
         .from("payment_attempts")
         .update({ status: "pending", provider_transaction_id: transactionId })
-        .eq("id", att.id)
+        .eq("id", claim.attempt.id)
     }
-    await client.database.from("payment_events").insert({
-      provider: "nagorikpay",
-      provider_transaction_id: transactionId,
-      order_id: order.id,
-      status: "pending",
-      verified: true,
-    })
+    await insertPaymentEvent(client, { transactionId, orderId: order.id, status: "pending" })
     return { kind: "pending", order_id: order.id }
   }
 
   if (outcome === "failed") {
-    if (order.payment_status === "payment_review") {
+    const claim = await claimTransaction(client, order, transactionId, attempt, "failed")
+    if (claim.conflict) return { kind: "not_found" }
+    if (order.payment_status === "payment_review" && order.payment_reference === transactionId) {
       await client.database
         .from("orders")
         .update({ payment_status: "pending_payment", payment_reference: null })
         .eq("id", order.id)
         .eq("payment_status", "payment_review")
+        .eq("payment_reference", transactionId)
     }
-    const att = await ensureAttempt(client, order, transactionId, attempt, "failed")
-    if (att) {
+    if (claim.attempt) {
       await client.database
         .from("payment_attempts")
         .update({ status: "failed" })
-        .eq("id", att.id)
+        .eq("id", claim.attempt.id)
     }
-    await client.database.from("payment_events").insert({
-      provider: "nagorikpay",
-      provider_transaction_id: transactionId,
-      order_id: order.id,
-      status: "failed",
-      verified: true,
-    })
+    await insertPaymentEvent(client, { transactionId, orderId: order.id, status: "failed" })
     return { kind: "failed", order_id: order.id }
   }
 
   if (outcome !== "paid") return { kind: "failed", order_id: order.id }
 
   // ---- paid ----
-  if (!amountCoversOrder(gateway.amount, order.total)) {
-    console.error("[payment] amount mismatch", { order_id: order.id, paid: gateway.amount, expected: order.total })
+  // Claim first: even an amount-mismatched transaction stays bound to this
+  // order and cannot be replayed against another one.
+  const claim = await claimTransaction(client, order, transactionId, attempt, "pending")
+  if (claim.conflict) return { kind: "not_found" }
+  const att = claim.attempt
+
+  const attemptAmount = att?.amount ?? attempt?.amount
+  const coversAttempt =
+    attemptAmount === null || attemptAmount === undefined
+      ? true
+      : amountCoversOrder(gateway.amount, attemptAmount)
+  if (!coversAttempt || !amountCoversOrder(gateway.amount, order.total)) {
+    console.error("[payment] amount mismatch", {
+      order_id: order.id,
+      paid: gateway.amount,
+      expected_total: order.total,
+      expected_attempt: attemptAmount ?? null,
+    })
+    await insertPaymentEvent(client, {
+      transactionId,
+      orderId: order.id,
+      status: "amount_mismatch",
+      rawPayload: {
+        paid: gateway.amount,
+        expected_total: order.total,
+        expected_attempt: attemptAmount ?? null,
+        payment_method: paymentMethod,
+      },
+    })
     return { kind: "amount_mismatch", order_id: order.id }
+  }
+
+  const expected = Number(formatNagorikPayAmount(Number(attemptAmount ?? order.total)))
+  if (Number(gateway.amount) > expected) {
+    console.error("[payment] overpayment", {
+      order_id: order.id,
+      paid: gateway.amount,
+      expected,
+    })
+    await insertPaymentEvent(client, {
+      transactionId,
+      orderId: order.id,
+      status: "overpayment",
+      rawPayload: { paid: gateway.amount, expected, payment_method: paymentMethod },
+    })
   }
 
   const { data: updated, error: updateError } = await client.database
@@ -310,6 +515,7 @@ export async function settleNagorikPayTransaction(args: {
     .update({
       payment_status: "paid",
       payment_reference: transactionId,
+      ...(paymentMethod ? { payment_method: paymentMethod } : {}),
       paid_at: new Date().toISOString(),
     })
     .eq("id", order.id)
@@ -317,6 +523,21 @@ export async function settleNagorikPayTransaction(args: {
     .select("id")
 
   if (updateError) {
+    // Unique payment_reference index (migration 004): another order holds
+    // this transaction. That is a replay, not a transient failure.
+    if ((updateError as { code?: string }).code === "23505") {
+      console.error("[payment] transaction replay blocked by unique reference", {
+        order_id: order.id,
+        transactionId,
+      })
+      await insertPaymentEvent(client, {
+        transactionId,
+        orderId: order.id,
+        status: "duplicate",
+        rawPayload: gateway as unknown as Record<string, unknown>,
+      })
+      return { kind: "duplicate", order_id: order.id }
+    }
     console.error("[payment] failed to update order", { order_id: order.id })
     throw new Error("Failed to update order")
   }
@@ -327,7 +548,6 @@ export async function settleNagorikPayTransaction(args: {
       .from("orders").select("payment_status, payment_reference").eq("id", order.id).limit(1)
     if (again?.[0]?.payment_status === "paid") {
       if (again[0].payment_reference !== transactionId) {
-        // Different txn won -> duplicate path handled by caller re-running? Record here.
         return { kind: "duplicate", order_id: order.id }
       }
       return fulfill(client, order, transactionId)
@@ -335,7 +555,6 @@ export async function settleNagorikPayTransaction(args: {
     return { kind: "failed", order_id: order.id }
   }
 
-  const att = await ensureAttempt(client, order, transactionId, attempt, "paid")
   if (att) {
     await client.database
       .from("payment_attempts")
@@ -343,16 +562,7 @@ export async function settleNagorikPayTransaction(args: {
       .eq("id", att.id)
   }
 
-  const { error: eventError } = await client.database.from("payment_events").insert({
-    provider: "nagorikpay",
-    provider_transaction_id: transactionId,
-    order_id: order.id,
-    status: "completed",
-    verified: true,
-  })
-  if (eventError && (eventError as { code?: string }).code !== "23505") {
-    console.error("[payment] could not log payment event", { order_id: order.id })
-  }
+  await insertPaymentEvent(client, { transactionId, orderId: order.id, status: "completed" })
 
   return fulfill(client, order, transactionId)
 }
