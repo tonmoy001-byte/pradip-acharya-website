@@ -428,6 +428,40 @@ function assertAdminImplsLockedDown(text) {
   return seen.size;
 }
 
+// ---------------------------------------------------------------------------
+// Payment integrity indexes (migration 004, folded in for rebuilds).
+//
+// The snapshot predates these: orders.payment_reference must be unique per
+// transaction (replay backstop), and payment_events dedupe is per verdict
+// (provider, transaction, status), not per transaction. Refuse to write a
+// schema where either transform did not apply.
+// ---------------------------------------------------------------------------
+function applyPaymentIntegrityIndexes(text) {
+  const eventsBefore =
+    "CREATE UNIQUE INDEX payment_events_provider_provider_transaction_id_key ON public.payment_events USING btree (provider, provider_transaction_id)";
+  if (!text.includes(eventsBefore)) {
+    throw new Error("payment_events dedupe index not found in snapshot; refusing to write schema");
+  }
+  let out = text.replace(
+    eventsBefore,
+    "CREATE UNIQUE INDEX payment_events_provider_txn_status_key ON public.payment_events USING btree (provider, provider_transaction_id, status)",
+  );
+  const ordersIndex =
+    "CREATE UNIQUE INDEX orders_payment_reference_key ON public.orders USING btree (payment_reference) WHERE (payment_reference IS NOT NULL);";
+  if (!out.includes("orders_payment_reference_key")) {
+    out = out.replace(
+      "-- functions\n",
+      "-- payment integrity (004)\n" + ordersIndex + "\n\n-- functions\n",
+    );
+  }
+  if (!out.includes("orders_payment_reference_key")) {
+    throw new Error("orders payment_reference unique index was not added; refusing to write schema");
+  }
+  return out;
+}
+
+finalSql = applyPaymentIntegrityIndexes(finalSql);
+
 finalSql = hardenAdminImpls(finalSql);
 const hardenedImpls = assertAdminImplsLockedDown(finalSql);
 

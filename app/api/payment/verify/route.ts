@@ -4,7 +4,11 @@
 //
 // Anyone may trigger settlement (it re-verifies with the gateway and the
 // money only ever unlocks the order's own files), but the response must not
-// leak order details to anyone except the order's owner:
+// leak order details — not even paid/not-paid — to anyone except the
+// order's owner. Unauthorized callers always get the same 404, whether the
+// order is paid, pending, or does not exist (no status oracle). The order
+// is selected only by the trusted payment binding inside settlement;
+// a caller-supplied order_id is ignored entirely.
 //   * signed-in owner  -> user_id must match
 //   * guest order      -> the httpOnly `go_<order>` cookie must authorize the
 //                         order through the service-only get_guest_order RPC
@@ -16,6 +20,7 @@ import { createServiceClient } from "@/lib/supabase-service"
 import { verifyNagorikPayPayment } from "@/lib/nagorikpay"
 import { settleNagorikPayTransaction } from "@/lib/payment-settlement"
 import { sha256hex } from "@/lib/guest-token"
+import { clientIp, isRateLimited } from "@/lib/guest-rate-limit"
 import { revalidatePath } from "next/cache"
 import { serverError } from "@/lib/http-errors"
 
@@ -34,6 +39,39 @@ export async function GET(req: Request) {
     if (!transactionId) {
       return NextResponse.json({ error: "transactionId required" }, { status: 400 })
     }
+    if (!/^[A-Za-z0-9._-]{1,128}$/.test(transactionId)) {
+      return NextResponse.json({ error: "Order not found" }, { status: 404 })
+    }
+
+    // Rate limit before touching the gateway or the database: per-IP and
+    // per-IP+transaction. The success page polls every 5s for up to
+    // 2 minutes (~24 calls), so these limits sit well above legitimate
+    // use while bounding gateway/DB amplification. Fail open on limiter
+    // infrastructure errors — the buyer has already paid and the webhook
+    // settles independently — but log loudly.
+    try {
+      const ip = clientIp(req)
+      const [ipLimited, txnLimited] = await Promise.all([
+        isRateLimited({ scope: "payment-verify-ip", key: ip, limit: 120, windowMs: 10 * 60 * 1000 }),
+        isRateLimited({
+          scope: "payment-verify-txn",
+          key: `${ip}|${transactionId}`,
+          limit: 60,
+          windowMs: 10 * 60 * 1000,
+        }),
+      ])
+      if (ipLimited || txnLimited) {
+        return NextResponse.json(
+          { error: "Too many requests" },
+          { status: 429, headers: { "Retry-After": "600", "Cache-Control": "no-store" } },
+        )
+      }
+    } catch (err) {
+      console.warn(
+        "[rate-limit-open] payment-verify limiter failed:",
+        err instanceof Error ? err.message : err,
+      )
+    }
 
     // Verify with NagorikPay
     let result
@@ -48,31 +86,14 @@ export async function GET(req: Request) {
     }
 
     const client = createServiceClient()
-    const orderId =
-      (typeof result.metadata?.order_id === "string" && result.metadata.order_id) ||
-      searchParams.get("order_id") ||
-      undefined
 
-    // Replay guard: a transaction may settle only one order. If another order
-    // already claims this payment_reference, reject before touching anything.
-    if (orderId) {
-      const { data: holder } = await client.database
-        .from("orders").select("id").eq("payment_reference", transactionId).limit(1)
-      if (holder && holder.length > 0 && holder[0].id !== orderId) {
-        console.error("[payment] transaction replay blocked", {
-          transactionId,
-          order_id: orderId,
-          held_by: holder[0].id,
-        })
-        return NextResponse.json({ error: "Transaction already used" }, { status: 409 })
-      }
-    }
-
+    // No caller-supplied order selection: settlement binds the transaction
+    // to an order only via the payment attempt / payment_reference /
+    // gateway metadata attempt_id recorded when the session was created.
     const outcome = await settleNagorikPayTransaction({
       client,
       transactionId,
       gateway: result,
-      orderId,
     })
 
     // Only the order's owner (signed-in or guest cookie) may see the result.
@@ -87,22 +108,8 @@ export async function GET(req: Request) {
           return NextResponse.json({ error: "Order not found" }, { status: 404 })
         }
       } else {
-        // Only treat as recovery when the order is actually paid.
-        const { data: orderRows } = await client.database
-          .from("orders")
-          .select("payment_status")
-          .eq("id", settledOrderId)
-          .limit(1)
-        const isPaid = orderRows?.[0]?.payment_status === "paid"
-
         const token = (await cookies()).get(`go_${settledOrderId}`)?.value
         if (!token || !GUEST_TOKEN_RE.test(token)) {
-          if (isPaid) {
-            return NextResponse.json(
-              { status: "paid", order_id: settledOrderId, guest: true, recovery: true, download_ready: false },
-              { status: 200 },
-            )
-          }
           return NextResponse.json({ error: "Order not found" }, { status: 404 })
         }
         const { data: guestOrder, error: guestError } = await client.database.rpc(
@@ -110,12 +117,6 @@ export async function GET(req: Request) {
           { p_order_id: settledOrderId, p_token_hash: sha256hex(token) },
         )
         if (guestError || !guestOrder) {
-          if (isPaid) {
-            return NextResponse.json(
-              { status: "paid", order_id: settledOrderId, guest: true, recovery: true, download_ready: false },
-              { status: 200 },
-            )
-          }
           return NextResponse.json({ error: "Order not found" }, { status: 404 })
         }
         isGuestOrder = true
@@ -142,6 +143,8 @@ export async function GET(req: Request) {
         return NextResponse.json({ status: "duplicate_payment", order_id: outcome.order_id, guest: isGuestOrder })
       case "amount_mismatch":
         return NextResponse.json({ error: "Payment amount does not match order total" }, { status: 400 })
+      case "transaction_mismatch":
+        return NextResponse.json({ error: "Order not found" }, { status: 404 })
       case "not_found":
         return NextResponse.json({ error: "Order not found" }, { status: 404 })
     }

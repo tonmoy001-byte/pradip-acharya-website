@@ -185,7 +185,9 @@ CREATE INDEX payment_attempts_status_idx ON public.payment_attempts USING btree 
 
 CREATE INDEX payment_attempts_user_id_idx ON public.payment_attempts USING btree (user_id);
 
-CREATE UNIQUE INDEX payment_events_provider_provider_transaction_id_key ON public.payment_events USING btree (provider, provider_transaction_id);
+CREATE UNIQUE INDEX payment_events_provider_txn_status_key ON public.payment_events USING btree (provider, provider_transaction_id, status);
+
+CREATE UNIQUE INDEX orders_payment_reference_key ON public.orders USING btree (payment_reference) WHERE (payment_reference IS NOT NULL);
 
 CREATE INDEX idx_posts_post_type ON public.posts USING btree (post_type);
 
