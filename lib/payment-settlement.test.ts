@@ -39,19 +39,30 @@ interface Canned {
  */
 function makeClient(canned: Canned) {
   const calls: Call[] = []
+  const attempts: Array<Record<string, unknown>> = [...(canned.attempts ?? [])]
+  const events: Array<Record<string, unknown>> = []
 
-  function tableData(table: string) {
-    if (table === "payment_attempts") return canned.attempts ?? []
-    if (table === "orders") return canned.orders
-    return []
+  function filtered(table: string, filters: Array<[string, unknown]>) {
+    const rows =
+      table === "payment_attempts" ? attempts : table === "orders" ? canned.orders : []
+    return rows.filter((row) =>
+      filters.every(([col, val]) => (row as any)[col] === val),
+    )
   }
 
   const chainFor = (table: string) => {
     let mode: "select" | "update" | "insert" = "select"
+    const filters: Array<[string, unknown]> = []
     const chain: any = {
       select: () => chain,
       eq: (col: string, val: unknown) => {
         calls.push({ fn: "eq", args: [col, val] })
+        filters.push([col, val])
+        return chain
+      },
+      is: (col: string, val: unknown) => {
+        calls.push({ fn: "is", args: [col, val] })
+        filters.push([col, val])
         return chain
       },
       in: () => chain,
@@ -63,15 +74,30 @@ function makeClient(canned: Canned) {
       insert: (rows: unknown) => {
         mode = "insert"
         calls.push({ fn: "insert", args: [rows] })
+        if (table === "payment_events") {
+          events.push(rows as Record<string, unknown>)
+          return Promise.resolve({ data: null, error: canned.insertError ?? null })
+        }
+        if (table === "payment_attempts") {
+          const row = { id: "attempt-new", ...(rows as Record<string, unknown>) }
+          attempts.push(row)
+          chain._inserted = [row]
+        }
         return chain
       },
-      limit: async () => ({ data: tableData(table), error: null }),
-      single: async () => ({ data: tableData(table)[0] ?? null, error: null }),
+      limit: async () => {
+        if (mode === "insert") return { data: chain._inserted ?? [], error: null }
+        return { data: filtered(table, filters), error: null }
+      },
+      single: async () => ({ data: filtered(table, filters)[0] ?? null, error: null }),
       then: (resolve: (v: unknown) => unknown) => {
         if (mode === "insert") {
-          return resolve({ data: canned.attempts ?? [], error: canned.insertError ?? null })
+          return resolve({ data: chain._inserted ?? [], error: null })
         }
-        return resolve({ data: canned.updateResult ?? tableData(table), error: null })
+        if (mode === "update") {
+          return resolve({ data: canned.updateResult ?? filtered(table, filters), error: null })
+        }
+        return resolve({ data: filtered(table, filters), error: null })
       },
     }
     return chain
@@ -79,6 +105,7 @@ function makeClient(canned: Canned) {
 
   const client = {
     calls,
+    events,
     database: {
       from: (table: string) => {
         calls.push({ fn: "from", args: [table] })
@@ -91,7 +118,7 @@ function makeClient(canned: Canned) {
     },
   }
 
-  return { client: client as unknown as ServiceClient, calls }
+  return { client: client as unknown as ServiceClient, calls, events }
 }
 
 function gateway(overrides: Record<string, unknown> = {}) {
@@ -112,7 +139,8 @@ const ORDER = {
   user_id: "user-1",
   payment_status: "pending_payment",
   total: 150,
-  payment_reference: null,
+  payment_reference: "txn-1",
+  payment_method: "nagorikpay",
   currency: "BDT",
 }
 
@@ -182,9 +210,16 @@ describe("settleNagorikPayTransaction", () => {
     })
 
     expect(outcome).toEqual({ kind: "amount_mismatch", order_id: "order-1" })
-    expect(calls.some((c) => c.fn === "update")).toBe(false)
+    expect(
+      calls.some((c) => c.fn === "update" && (c.args[0] as any).payment_status === "paid"),
+    ).toBe(false)
     expect(calls.some((c) => c.fn === "rpc:fulfill_paid_order")).toBe(false)
-    expect(calls.some((c) => c.fn === "insert")).toBe(false)
+    // The mismatch is recorded as a deduped payment_event for alerting.
+    expect(
+      calls.some(
+        (c) => c.fn === "insert" && (c.args[0] as any).status === "amount_mismatch",
+      ),
+    ).toBe(true)
   })
 
   it("parks a pending payment in payment_review, then a failed verdict reverts it", async () => {
@@ -232,7 +267,6 @@ describe("settleNagorikPayTransaction", () => {
 
     expect(outcome).toEqual({ kind: "failed", order_id: "order-1" })
     expect(calls.some((c) => c.fn === "rpc:fulfill_paid_order")).toBe(false)
-    expect(calls.some((c) => c.fn === "insert")).toBe(false)
   })
 
   it("returns not_found when the gateway metadata user does not own the order", async () => {
@@ -259,7 +293,13 @@ describe("settleNagorikPayTransaction", () => {
 
     expect(outcome).toEqual({ kind: "paid", order_id: "order-1", download_ready: true })
     expect(calls.some((c) => c.fn === "rpc:fulfill_paid_order")).toBe(true)
-    expect(calls.some((c) => c.fn === "update")).toBe(false)
+    expect(
+      calls.some((c) => c.fn === "update" && (c.args[0] as any).payment_status),
+    ).toBe(false)
+    // Placeholder method is replaced with the real gateway method.
+    expect(
+      calls.some((c) => c.fn === "update" && (c.args[0] as any).payment_method === "bKash"),
+    ).toBe(true)
   })
 
   it("falls back to the payment_reference lookup when metadata has no order id", async () => {
@@ -282,7 +322,131 @@ describe("settleNagorikPayTransaction", () => {
     ).toBe(true)
   })
 
-  it("settles with the caller-supplied order id when gateway metadata is missing entirely", async () => {
+  it("does NOT settle on metadata.order_id alone when nothing binds the transaction", async () => {
+    const { client, calls } = makeClient({
+      orders: [{ ...ORDER, payment_reference: null }],
+      updateResult: [{ id: "order-1" }],
+    })
+
+    const outcome = await settleNagorikPayTransaction({
+      client,
+      transactionId: "txn-1",
+      gateway: gateway({ metadata: { order_id: "order-1", user_id: "user-1" } }) as any,
+    })
+
+    expect(outcome).toEqual({ kind: "not_found" })
+    expect(calls.some((c) => c.fn === "update")).toBe(false)
+    expect(calls.some((c) => c.fn === "insert")).toBe(false)
+    expect(calls.some((c) => c.fn === "rpc:fulfill_paid_order")).toBe(false)
+  })
+
+  it("binds via metadata.attempt_id and claims the real transaction id", async () => {
+    const { client, calls } = makeClient({
+      orders: [{ ...ORDER, payment_reference: "gateway-ref" }],
+      attempts: [
+        {
+          id: "attempt-1",
+          order_id: "order-1",
+          user_id: "user-1",
+          status: "pending",
+          provider: "nagorikpay",
+          provider_transaction_id: "gateway-ref",
+          amount: 150,
+        },
+      ],
+      updateResult: [{ id: "order-1" }],
+    })
+
+    const outcome = await settleNagorikPayTransaction({
+      client,
+      transactionId: "txn-1",
+      gateway: gateway({
+        metadata: { order_id: "order-1", attempt_id: "attempt-1", user_id: "user-1" },
+      }) as any,
+    })
+
+    expect(outcome).toEqual({ kind: "paid", order_id: "order-1", download_ready: true })
+    expect(
+      calls.some(
+        (c) =>
+          c.fn === "update" &&
+          (c.args[0] as any).payment_status === "paid" &&
+          (c.args[0] as any).payment_method === "bKash",
+      ),
+    ).toBe(true)
+  })
+
+  it("rejects a transaction whose attempt and reference bindings conflict", async () => {
+    const { client, calls } = makeClient({
+      orders: [ORDER],
+      attempts: [
+        {
+          id: "attempt-9",
+          order_id: "order-2",
+          user_id: "user-1",
+          status: "pending",
+          provider: "nagorikpay",
+          provider_transaction_id: "txn-1",
+          amount: 150,
+        },
+      ],
+    })
+
+    const outcome = await settleNagorikPayTransaction({
+      client,
+      transactionId: "txn-1",
+      gateway: gateway({ metadata: {} }) as any,
+    })
+
+    expect(outcome).toEqual({ kind: "not_found" })
+    expect(calls.some((c) => c.fn === "update")).toBe(false)
+    expect(calls.some((c) => c.fn === "rpc:fulfill_paid_order")).toBe(false)
+  })
+
+  it("rejects when the gateway echoes a different transaction id", async () => {
+    const { client, calls } = makeClient({ orders: [ORDER] })
+
+    const outcome = await settleNagorikPayTransaction({
+      client,
+      transactionId: "txn-1",
+      gateway: gateway({ transaction_id: "txn-other" }) as any,
+    })
+
+    expect(outcome).toEqual({ kind: "transaction_mismatch" })
+    expect(calls.some((c) => c.fn === "update")).toBe(false)
+    expect(calls.some((c) => c.fn === "insert")).toBe(false)
+  })
+
+  it("amount mismatch against the attempt amount, even if the order total is covered", async () => {
+    const { client, calls } = makeClient({
+      orders: [ORDER],
+      attempts: [
+        {
+          id: "attempt-1",
+          order_id: "order-1",
+          user_id: "user-1",
+          status: "pending",
+          provider: "nagorikpay",
+          provider_transaction_id: "txn-1",
+          amount: 200,
+        },
+      ],
+    })
+
+    const outcome = await settleNagorikPayTransaction({
+      client,
+      transactionId: "txn-1",
+      gateway: gateway() as any,
+    })
+
+    expect(outcome).toEqual({ kind: "amount_mismatch", order_id: "order-1" })
+    expect(
+      calls.some((c) => c.fn === "update" && (c.args[0] as any).payment_status === "paid"),
+    ).toBe(false)
+  })
+
+  it("settles an overpayment but records an overpayment event", async () => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {})
     const { client, calls } = makeClient({
       orders: [ORDER],
       updateResult: [{ id: "order-1" }],
@@ -291,14 +455,46 @@ describe("settleNagorikPayTransaction", () => {
     const outcome = await settleNagorikPayTransaction({
       client,
       transactionId: "txn-1",
-      gateway: gateway({ metadata: undefined }) as any,
-      orderId: "order-1",
+      gateway: gateway({ amount: "200" }) as any,
     })
 
     expect(outcome).toEqual({ kind: "paid", order_id: "order-1", download_ready: true })
     expect(
-      calls.some((c) => c.fn === "eq" && c.args[0] === "id" && c.args[1] === "order-1"),
+      calls.some((c) => c.fn === "insert" && (c.args[0] as any).status === "overpayment"),
     ).toBe(true)
+    errSpy.mockRestore()
+  })
+
+  it("tolerates deduped payment_events (23505) while settling", async () => {
+    const { client } = makeClient({
+      orders: [ORDER],
+      updateResult: [{ id: "order-1" }],
+      insertError: { code: "23505", message: "duplicate key" },
+    })
+
+    const outcome = await settleNagorikPayTransaction({
+      client,
+      transactionId: "txn-1",
+      gateway: gateway() as any,
+    })
+
+    expect(outcome).toEqual({ kind: "paid", order_id: "order-1", download_ready: true })
+  })
+
+  it("pending verdict on an unbound transaction touches no order", async () => {
+    const { client, calls } = makeClient({
+      orders: [{ ...ORDER, payment_reference: null }],
+    })
+
+    const outcome = await settleNagorikPayTransaction({
+      client,
+      transactionId: "txn-1",
+      gateway: gateway({ status: "PENDING", metadata: { order_id: "order-1" } }) as any,
+    })
+
+    expect(outcome).toEqual({ kind: "not_found" })
+    expect(calls.some((c) => c.fn === "update")).toBe(false)
+    expect(calls.some((c) => c.fn === "insert")).toBe(false)
   })
 
   it("settles with no metadata and no order id by falling back to payment_reference", async () => {
