@@ -18,21 +18,21 @@ export async function POST(req: Request) {
     const timestamp = req.headers.get("x-nagorikpay-timestamp")
     const signature = req.headers.get("x-nagorikpay-signature")
 
-    // Fail-closed: missing secret returns false (403).
-    // NAGORIKPAY_WEBHOOK_SECRET is set in the deployment env. The API-key fallback
-    // only triggers when the secret is unset, so it is dead in production; if it
-    // ever fires, the panel secret has stopped matching and real payments will
-    // stop settling through the webhook until it is regenerated.
+    // Fail closed: no webhook secret configured means no webhook is ever
+    // accepted. There is deliberately NO fallback to the API key — key
+    // reuse would let anyone holding the (more widely used) API key forge
+    // IPNs, and a silent fallback hides a broken deployment. The response
+    // stays a uniform 403; the loud log is the alert. Deploy note:
+    // NAGORIKPAY_WEBHOOK_SECRET must be set in Vercel before this ships,
+    // or webhook settlement stops (verify-route settlement still works).
     const webhookSecret = process.env.NAGORIKPAY_WEBHOOK_SECRET
-    const isValid = verifyWebhookSignature(
-      rawBody,
-      timestamp,
-      signature,
-      webhookSecret || process.env.NAGORIKPAY_API_KEY,
-    )
     if (!webhookSecret) {
-      console.error("[webhook] NAGORIKPAY_WEBHOOK_SECRET unset — falling back to API key")
+      console.error(
+        "[webhook] ALERT NAGORIKPAY_WEBHOOK_SECRET is not set — rejecting webhook (fail closed)",
+      )
+      return NextResponse.json({ error: "Invalid signature" }, { status: 403 })
     }
+    const isValid = verifyWebhookSignature(rawBody, timestamp, signature, webhookSecret)
     if (!isValid) {
       console.error("[webhook] Invalid or missing signature")
       return NextResponse.json({ error: "Invalid signature" }, { status: 403 })
@@ -57,33 +57,14 @@ export async function POST(req: Request) {
     }
 
     const client = createServiceClient()
-    const orderId =
-      typeof result.metadata?.order_id === "string" && result.metadata.order_id
-        ? result.metadata.order_id
-        : undefined
 
-    // Replay guard: a transaction may settle only one order. If another order
-    // already claims this payment_reference, ignore before settling.
-    if (orderId) {
-      const { data: holder } = await client.database
-        .from("orders").select("id").eq("payment_reference", transactionId).limit(1)
-      if (holder && holder.length > 0 && holder[0].id !== orderId) {
-        console.error("[webhook] transaction replay blocked", {
-          transactionId,
-          order_id: orderId,
-          held_by: holder[0].id,
-        })
-        return NextResponse.json({ received: true, ignored: "transaction_already_used" }, { status: 200 })
-      }
-    }
-
-    // Note: metadata.order_id is not required here — settlement falls back to
-    // the payment_reference stored on the order at creation time.
+    // No caller/gateway-metadata order selection: settlement binds the
+    // transaction only via the payment attempt / payment_reference /
+    // metadata attempt_id recorded when the session was created.
     const outcome = await settleNagorikPayTransaction({
       client,
       transactionId,
       gateway: result,
-      orderId,
     })
 
     // Map outcome to webhook response codes
@@ -103,6 +84,9 @@ export async function POST(req: Request) {
         // Permanent condition - log and return 200
         console.error("[webhook] amount mismatch", { order_id: outcome.order_id })
         return NextResponse.json({ received: true, ignored: "amount_mismatch" }, { status: 200 })
+      case "transaction_mismatch":
+        console.error("[webhook] gateway transaction id mismatch", { transactionId })
+        return NextResponse.json({ received: true, ignored: "transaction_mismatch" }, { status: 200 })
       case "not_found":
         // Permanent condition - log and return 200
         console.error("[webhook] order not found", { transactionId })
